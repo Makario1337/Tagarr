@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -48,9 +49,18 @@ func staticHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/static/icon.svg" {
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = io.WriteString(w, iconSVG)
+			return
+		}
 		fsrv.ServeHTTP(w, r)
 	})
 }
+
+// iconSVG is the app icon, drawn in code: Tagarr ships no image files.
+const iconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2f6f5e"/>` +
+	`<path d="M9 8h14v4h-5v13h-4V12H9z" fill="#fff"/><circle cx="23.5" cy="22.5" r="3.5" fill="#f2b84b"/></svg>`
 
 var funcs = template.FuncMap{
 	"providerLabel": service.ProviderLabel,

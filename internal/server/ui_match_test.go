@@ -131,3 +131,21 @@ func TestDeezerMatchingKeepsMusicBrainzStructure(t *testing.T) {
 		t.Errorf("unlinking the origin: %d", resp.StatusCode)
 	}
 }
+
+func TestIconServedWithoutImageFiles(t *testing.T) {
+	s := newStack(t)
+	code, hdr, body := s.get(t, "/static/icon.svg")
+	if code != http.StatusOK || hdr.Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(string(body), "<svg") {
+		t.Errorf("icon: %d %s", code, hdr.Get("Content-Type"))
+	}
+	entries, err := staticFS.ReadDir("static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		switch strings.ToLower(e.Name()[strings.LastIndex(e.Name(), ".")+1:]) {
+		case "png", "jpg", "jpeg", "gif", "webp", "ico", "svg", "avif", "bmp":
+			t.Errorf("image file shipped: %s", e.Name())
+		}
+	}
+}
