@@ -201,6 +201,12 @@ type and secondary types, and no disambiguation on either are served as one. The
 the one Lidarr already has, else the one MusicBrainz links to stores. The other ID redirects to it and is listed in
 its `oldids`, so Lidarr merges the two. Merging them on MusicBrainz itself is still the proper fix.
 
+**The same artist from two providers.** If you added an artist to Lidarr from Deezer (or Spotify, Discogs) and the
+MusicBrainz artist is matched to it later, the two are merged into the MusicBrainz one: the Deezer artist and its
+matched albums redirect to the MusicBrainz artist and albums and are listed in their `oldids`. On its next refresh
+Lidarr replaces its Deezer copy with the MusicBrainz one ("was replaced … because the original was a duplicate"),
+then merges the albums when it refreshes that artist. Albums only Deezer has drop out of the artist.
+
 Searches show each artist or album once: a hit from a lower provider that is already linked, or has the same name
 (and artist) as a higher hit, is dropped. A provider's own hit that is later matched to a MusicBrainz artist
 becomes an alias of it, so Lidarr is redirected if it had added it.

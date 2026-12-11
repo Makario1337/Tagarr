@@ -402,3 +402,48 @@ func TestArtistRefreshNowQueuesItsAlbums(t *testing.T) {
 		}
 	}
 }
+
+// An artist added to Lidarr from Deezer that turns out to be a MusicBrainz artist is merged into it: Lidarr is
+// redirected, and sees the Deezer IDs among the MusicBrainz artist's and album's oldids.
+func TestMatchMergesProviderArtistInLibrary(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _ := newMatchSvc(t)
+	if _, err := svc.ImportProviderArtist(ctx, ids.SourceDeezer, "1069"); err != nil {
+		t.Fatal(err)
+	}
+	artistRes(t, svc, dzArtist)
+	albumRes(t, svc, dzDummy)
+	for _, e := range [][2]string{{store.Artist, dzArtist}, {store.Album, dzDummy}, {store.Album, dzSingle}} {
+		if err := svc.Store.TouchRequested(ctx, e[0], e[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := albumTitles(artistRes(t, svc, artistMBID))
+	note, err := svc.MatchJob(ctx, store.Artist, artistMBID, ids.SourceDeezer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to, _ := svc.Store.ResolveAlias(ctx, store.Artist, dzArtist); to != artistMBID {
+		t.Fatalf("Deezer artist redirects to %q (%s)", to, note)
+	}
+	ar := artistRes(t, svc, artistMBID)
+	if !contains(ar.OldIDs, dzArtist) {
+		t.Errorf("artist oldids %v", ar.OldIDs)
+	}
+	if got := albumTitles(ar); got != before {
+		t.Errorf("discography changed:\n%s\nwas\n%s", got, before)
+	}
+	if e, _ := svc.Store.GetEntity(ctx, store.Artist, artistMBID); e == nil || !e.InLibrary {
+		t.Error("the merged artist is not in the library")
+	}
+	if to, _ := svc.Store.ResolveAlias(ctx, store.Album, dzDummy); to != albumMBID {
+		t.Fatalf("Deezer Dummy redirects to %q", to)
+	}
+	if al := albumRes(t, svc, albumMBID); !contains(al.OldIDs, dzDummy) || al.Title != "Dummy" {
+		t.Errorf("album %q oldids %v", al.Title, al.OldIDs)
+	}
+	rec, err := svc.Recent(ctx, store.Artist, 1000)
+	if err != nil || !contains(rec.Items, dzArtist) {
+		t.Errorf("recent artists %v %v", rec.Items, err)
+	}
+}

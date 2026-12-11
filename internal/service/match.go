@@ -104,9 +104,9 @@ func (s *Service) queueMatches(ctx context.Context, artistID string, priority in
 	}
 }
 
-// linkTo links provider ID pid to entity id. It refuses (ErrLinkConflict) when pid belongs to an entity Lidarr has
-// in its library that comes from that provider, or is held by a stronger match. A stub the provider created (a
-// search hit nobody added) is absorbed: it becomes an alias of id. An existing link of id to this provider is
+// linkTo links provider ID pid to entity id. It refuses (ErrLinkConflict) when pid is held by a stronger match. An
+// entity the provider created is merged into id: a stub nobody added is absorbed, one in Lidarr's library is moved
+// (see mergeLibraryEntity); either way it becomes an alias of id. An existing link of id to this provider is
 // replaced unless it is stronger. Reports whether anything changed.
 func (s *Service) linkTo(ctx context.Context, t, id, provider, pid, method string, score float64) (bool, error) {
 	holder, hl, err := s.Store.LinkOf(ctx, t, provider, pid)
@@ -127,9 +127,10 @@ func (s *Service) linkTo(ctx context.Context, t, id, provider, pid, method strin
 			// A dangling link: take it.
 		case he.Origin == provider:
 			if he.InLibrary {
-				return false, fmt.Errorf("%w: %s %s %s is %s %s in Lidarr's library", ErrLinkConflict, provider, t, pid, t, holder)
-			}
-			if err := s.absorbStub(ctx, t, holder, id, provider); err != nil {
+				if err := s.mergeLibraryEntity(ctx, t, holder, id, provider); err != nil {
+					return false, err
+				}
+			} else if err := s.absorbStub(ctx, t, holder, id, provider); err != nil {
 				return false, err
 			}
 		default:
@@ -198,6 +199,38 @@ func (s *Service) absorbStub(ctx context.Context, t, stubID, targetID, provider 
 		return err
 	}
 	return s.Store.AddAlias(ctx, t, stubID, targetID, "matched")
+}
+
+// mergeLibraryEntity merges an entity a provider created that Lidarr has in its library (e.g. an artist added from
+// Deezer) into target, its match: the entity becomes an alias of target, so Lidarr is redirected and, seeing the old
+// ID in target's oldids, merges its two copies on the next refresh. An artist's albums go along; those its matching
+// links to target's albums are merged the same way, those the provider created that nobody added are dropped.
+func (s *Service) mergeLibraryEntity(ctx context.Context, t, oldID, targetID, provider string) error {
+	if !ids.IsGenerated(oldID) {
+		return fmt.Errorf("%w: %s %s is not a provider entity", ErrLinkConflict, t, oldID)
+	}
+	s.Log.Info("merging a library entity into its match", "type", t, "id", oldID, "into", targetID, "provider", provider)
+	if t == store.Artist {
+		albums, err := s.Store.AlbumsOfArtist(ctx, oldID)
+		if err != nil {
+			return err
+		}
+		for _, aid := range albums {
+			e, err := s.Store.GetEntity(ctx, store.Album, aid)
+			if err != nil {
+				return err
+			}
+			if e != nil && e.Origin == provider && !e.InLibrary {
+				if err := s.Store.DeleteEntity(ctx, store.Album, aid); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if err := s.moveEntity(ctx, t, oldID, targetID, "matched", false); err != nil && !errors.Is(err, ErrUnavailable) {
+		return err
+	}
+	return nil
 }
 
 // MatchJob runs one background match job: find artist id on provider, link it and fetch its data (which matches
