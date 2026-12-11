@@ -1,0 +1,6 @@
+/data/
+/tagarr
+*.db
+*.db-shm
+*.db-wal
+.env

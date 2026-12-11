@@ -1,0 +1,371 @@
+// Package merge resolves the effective metadata of an entity from cached provider records plus the user's
+// per-field overrides. Resolution order per field: manual override > providers in priority order.
+//
+// Rules:
+//   - scalar fields (name, overview, ...): override, else the first provider (by priority) with a non-empty value;
+//   - list fields (genres, aliases, links): override, else the first provider with a non-empty list (no union, so
+//     the result is predictable and comes from one source);
+//   - images: override (whole list), else per image type the first provider that has that type;
+//   - discography and track lists come from one provider (the highest-priority one that has them), because IDs of
+//     different providers' albums/tracks can't be matched reliably; the user can then hide albums, exclude types,
+//     add manual albums, or override a whole track list.
+package merge
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"tagarr/internal/model"
+)
+
+// Source labels used in provenance.
+const (
+	SourceOverride = "override"
+	SourceNone     = ""
+)
+
+// Record is one provider's data for an entity.
+type Record[T any] struct {
+	Provider string
+	Data     T
+}
+
+// Overrides maps a field name to its JSON-encoded value.
+type Overrides map[string]json.RawMessage
+
+// Provenance maps a field name to where its effective value came from (provider name, "override" or "").
+type Provenance map[string]string
+
+// Artist fields that can be overridden.
+const (
+	FName           = "name"
+	FSortName       = "sortName"
+	FDisambiguation = "disambiguation"
+	FOverview       = "overview"
+	FType           = "type"
+	FStatus         = "status"
+	FAliases        = "aliases"
+	FGenres         = "genres"
+	FImages         = "images"
+	FLinks          = "links"
+	// Discography filters (artist).
+	FHiddenAlbums     = "albums.hidden"
+	FExcludePrimary   = "albums.excludePrimaryTypes"
+	FExcludeSecondary = "albums.excludeSecondaryTypes"
+	// Album fields.
+	FTitle          = "title"
+	FReleaseDate    = "releaseDate"
+	FSecondaryTypes = "secondaryTypes"
+	FReleases       = "releases" // the whole track list
+)
+
+// ArtistFields and AlbumFields list the overridable fields (used by the UI and validation).
+var (
+	ArtistFields = []string{FName, FSortName, FDisambiguation, FOverview, FType, FStatus, FAliases, FGenres, FImages, FLinks,
+		FHiddenAlbums, FExcludePrimary, FExcludeSecondary}
+	AlbumFields = []string{FTitle, FDisambiguation, FOverview, FType, FSecondaryTypes, FReleaseDate, FAliases, FGenres,
+		FImages, FLinks, FReleases}
+)
+
+// Get decodes an override into dst; ok is false if the field isn't overridden.
+func (o Overrides) Get(field string, dst any) (bool, error) {
+	raw, ok := o[field]
+	if !ok {
+		return false, nil
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return false, fmt.Errorf("override %s: %w", field, err)
+	}
+	return true, nil
+}
+
+func (o Overrides) strList(field string) []string {
+	var v []string
+	_, _ = o.Get(field, &v)
+	return v
+}
+
+type scalar struct {
+	field string
+	get   func(*model.Artist) *string
+}
+
+func pickString[T any](field string, ov Overrides, recs []Record[T], get func(*T) string, prov Provenance) string {
+	var v string
+	if ok, _ := ov.Get(field, &v); ok {
+		prov[field] = SourceOverride
+		return v
+	}
+	for i := range recs {
+		if s := get(&recs[i].Data); strings.TrimSpace(s) != "" {
+			prov[field] = recs[i].Provider
+			return s
+		}
+	}
+	prov[field] = SourceNone
+	return ""
+}
+
+func pickList[T any, E any](field string, ov Overrides, recs []Record[T], get func(*T) []E, prov Provenance) []E {
+	var v []E
+	if ok, _ := ov.Get(field, &v); ok {
+		prov[field] = SourceOverride
+		return v
+	}
+	for i := range recs {
+		if l := get(&recs[i].Data); len(l) > 0 {
+			prov[field] = recs[i].Provider
+			return append([]E(nil), l...)
+		}
+	}
+	prov[field] = SourceNone
+	return nil
+}
+
+// pickImages: override replaces everything; otherwise, per image type, the first provider that has it.
+func pickImages[T any](ov Overrides, recs []Record[T], get func(*T) []model.Image, prov Provenance) []model.Image {
+	var v []model.Image
+	if ok, _ := ov.Get(FImages, &v); ok {
+		prov[FImages] = SourceOverride
+		for i := range v {
+			if v[i].Source == "" {
+				v[i].Source = "manual"
+			}
+		}
+		return v
+	}
+	var out []model.Image
+	have := map[string]bool{}
+	var used []string
+	for i := range recs {
+		added := false
+		for _, im := range get(&recs[i].Data) {
+			t := strings.ToLower(im.Type)
+			if have[t] || im.URL == "" {
+				continue
+			}
+			if im.Source == "" {
+				im.Source = recs[i].Provider
+			}
+			out = append(out, im)
+			added = true
+		}
+		for _, im := range out {
+			have[strings.ToLower(im.Type)] = true
+		}
+		if added {
+			used = append(used, recs[i].Provider)
+		}
+	}
+	prov[FImages] = strings.Join(used, ",")
+	return out
+}
+
+// Artist merges provider records (highest priority first) with overrides. Discography is taken from the first
+// record that has one; filters (hidden albums, excluded types) are applied by ApplyDiscography.
+func Artist(id string, recs []Record[model.Artist], ov Overrides) (model.Artist, Provenance) {
+	prov := Provenance{}
+	out := model.Artist{ID: id}
+	out.Name = pickString(FName, ov, recs, func(a *model.Artist) string { return a.Name }, prov)
+	out.SortName = pickString(FSortName, ov, recs, func(a *model.Artist) string { return a.SortName }, prov)
+	if prov[FSortName] == SourceNone || (prov[FName] == SourceOverride && prov[FSortName] != SourceOverride) {
+		// A renamed artist must not keep the upstream sort name.
+		out.SortName = out.Name
+		prov[FSortName] = prov[FName]
+	}
+	out.Disambiguation = pickString(FDisambiguation, ov, recs, func(a *model.Artist) string { return a.Disambiguation }, prov)
+	out.Overview = pickString(FOverview, ov, recs, func(a *model.Artist) string { return a.Overview }, prov)
+	out.Type = pickString(FType, ov, recs, func(a *model.Artist) string { return a.Type }, prov)
+	out.Status = pickString(FStatus, ov, recs, func(a *model.Artist) string { return a.Status }, prov)
+	out.Aliases = pickList(FAliases, ov, recs, func(a *model.Artist) []string { return a.Aliases }, prov)
+	out.Genres = pickList(FGenres, ov, recs, func(a *model.Artist) []string { return a.Genres }, prov)
+	out.Links = pickList(FLinks, ov, recs, func(a *model.Artist) []model.Link { return a.Links }, prov)
+	out.Images = pickImages(ov, recs, func(a *model.Artist) []model.Image { return a.Images }, prov)
+	for i := range recs {
+		if recs[i].Data.Rating != nil {
+			out.Rating = recs[i].Data.Rating
+			prov["rating"] = recs[i].Provider
+			break
+		}
+	}
+	prov["albums"] = SourceNone
+	for i := range recs {
+		if recs[i].Data.Albums != nil {
+			out.Albums = append([]model.AlbumSummary(nil), recs[i].Data.Albums...)
+			out.AlbumsComplete = recs[i].Data.AlbumsComplete
+			prov["albums"] = recs[i].Provider
+			break
+		}
+	}
+	out.ProviderIDs = map[string]string{}
+	for i := len(recs) - 1; i >= 0; i-- {
+		for k, v := range recs[i].Data.ProviderIDs {
+			out.ProviderIDs[k] = v
+		}
+	}
+	return out, prov
+}
+
+// ApplyDiscography finalizes an artist's album list: appends extra (manual) albums, applies album-level overrides
+// (via summaries), removes hidden albums and excluded types. albumOverrides maps album ID → its overrides.
+func ApplyDiscography(base []model.AlbumSummary, extra []model.AlbumSummary, artistOv Overrides, albumOverrides map[string]Overrides) []model.AlbumSummary {
+	hidden := map[string]bool{}
+	for _, id := range artistOv.strList(FHiddenAlbums) {
+		hidden[strings.ToLower(id)] = true
+	}
+	exPrim := map[string]bool{}
+	for _, t := range artistOv.strList(FExcludePrimary) {
+		exPrim[strings.ToLower(t)] = true
+	}
+	exSec := map[string]bool{}
+	for _, t := range artistOv.strList(FExcludeSecondary) {
+		exSec[strings.ToLower(t)] = true
+	}
+	out := []model.AlbumSummary{}
+	seen := map[string]bool{}
+	for _, list := range [][]model.AlbumSummary{base, extra} {
+		for _, al := range list {
+			if seen[al.ID] {
+				continue
+			}
+			seen[al.ID] = true
+			al = applySummaryOverrides(al, albumOverrides[al.ID])
+			if hidden[strings.ToLower(al.ID)] || exPrim[strings.ToLower(al.Type)] {
+				continue
+			}
+			excluded := false
+			for _, s := range al.SecondaryTypes {
+				if exSec[strings.ToLower(s)] {
+					excluded = true
+				}
+			}
+			// "Studio" in the exclusion list means "albums without secondary types".
+			if len(al.SecondaryTypes) == 0 && exSec["studio"] {
+				excluded = true
+			}
+			if !excluded {
+				out = append(out, al)
+			}
+		}
+	}
+	return out
+}
+
+func applySummaryOverrides(al model.AlbumSummary, ov Overrides) model.AlbumSummary {
+	if ov == nil {
+		return al
+	}
+	var s string
+	if ok, _ := ov.Get(FTitle, &s); ok {
+		al.Title = s
+	}
+	if ok, _ := ov.Get(FType, &s); ok {
+		al.Type = s
+	}
+	if ok, _ := ov.Get(FReleaseDate, &s); ok {
+		al.ReleaseDate = s
+	}
+	var l []string
+	if ok, _ := ov.Get(FSecondaryTypes, &l); ok {
+		al.SecondaryTypes = l
+	}
+	var rels []model.Release
+	if ok, _ := ov.Get(FReleases, &rels); ok {
+		al.ReleaseStatuses = ReleaseStatuses(rels)
+	}
+	return al
+}
+
+// ReleaseStatuses returns the distinct statuses of releases that have tracks ("Official" if unset).
+func ReleaseStatuses(rels []model.Release) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range rels {
+		if len(r.Tracks) == 0 {
+			continue
+		}
+		s := r.Status
+		if s == "" {
+			s = "Official"
+		}
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Album merges provider records (highest priority first) with overrides.
+func Album(id string, recs []Record[model.Album], ov Overrides) (model.Album, Provenance) {
+	prov := Provenance{}
+	out := model.Album{ID: id}
+	out.Title = pickString(FTitle, ov, recs, func(a *model.Album) string { return a.Title }, prov)
+	out.Disambiguation = pickString(FDisambiguation, ov, recs, func(a *model.Album) string { return a.Disambiguation }, prov)
+	out.Overview = pickString(FOverview, ov, recs, func(a *model.Album) string { return a.Overview }, prov)
+	out.Type = pickString(FType, ov, recs, func(a *model.Album) string { return a.Type }, prov)
+	out.ReleaseDate = pickString(FReleaseDate, ov, recs, func(a *model.Album) string { return a.ReleaseDate }, prov)
+	out.SecondaryTypes = pickList(FSecondaryTypes, ov, recs, func(a *model.Album) []string { return a.SecondaryTypes }, prov)
+	if prov[FSecondaryTypes] == SourceNone && len(recs) > 0 {
+		prov[FSecondaryTypes] = recs[0].Provider // empty list is a real value ("Studio")
+	}
+	out.Aliases = pickList(FAliases, ov, recs, func(a *model.Album) []string { return a.Aliases }, prov)
+	out.Genres = pickList(FGenres, ov, recs, func(a *model.Album) []string { return a.Genres }, prov)
+	out.Links = pickList(FLinks, ov, recs, func(a *model.Album) []model.Link { return a.Links }, prov)
+	out.Images = pickImages(ov, recs, func(a *model.Album) []model.Image { return a.Images }, prov)
+	for i := range recs {
+		if recs[i].Data.Rating != nil {
+			out.Rating = recs[i].Data.Rating
+			break
+		}
+	}
+	// Artist, artist refs and releases come from one source.
+	var rels []model.Release
+	if ok, _ := ov.Get(FReleases, &rels); ok {
+		prov[FReleases] = SourceOverride
+		out.Releases = rels
+	} else {
+		prov[FReleases] = SourceNone
+		for i := range recs {
+			if len(recs[i].Data.Releases) > 0 {
+				out.Releases = recs[i].Data.Releases
+				prov[FReleases] = recs[i].Provider
+				break
+			}
+		}
+	}
+	for i := range recs {
+		if recs[i].Data.ArtistID != "" {
+			out.ArtistID = recs[i].Data.ArtistID
+			break
+		}
+	}
+	seen := map[string]bool{}
+	for i := range recs {
+		for _, ref := range recs[i].Data.Artists {
+			if !seen[ref.ID] {
+				seen[ref.ID] = true
+				out.Artists = append(out.Artists, ref)
+			}
+		}
+	}
+	out.ProviderIDs = map[string]string{}
+	for i := len(recs) - 1; i >= 0; i-- {
+		for k, v := range recs[i].Data.ProviderIDs {
+			out.ProviderIDs[k] = v
+		}
+	}
+	return out, prov
+}
+
+// Summary builds an album-list entry from a merged album (used for manual albums).
+func Summary(a *model.Album) model.AlbumSummary {
+	st := ReleaseStatuses(a.Releases)
+	return model.AlbumSummary{
+		ID: a.ID, Title: a.Title, Type: a.Type, SecondaryTypes: a.SecondaryTypes,
+		ReleaseStatuses: st, ReleaseDate: a.ReleaseDate, Rating: a.Rating,
+	}
+}

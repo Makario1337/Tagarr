@@ -1,0 +1,64 @@
+# Tagarr + a Lidarr already pointed at it, for testing.
+#   docker compose up -d --build
+#   Tagarr: http://localhost:8689    Lidarr: http://localhost:8686
+# All state lives in ./data. The Lidarr part is a TEST setup: its login is disabled (Auth Method "External")
+# and it is only published on 127.0.0.1. Don't expose it like this.
+
+x-ids: &ids
+  PUID: "1000"
+  PGID: "1000"
+  TZ: Etc/UTC
+
+services:
+  tagarr:
+    build:
+      context: .
+      args:
+        VERSION: compose
+    image: tagarr:local
+    container_name: tagarr
+    environment:
+      <<: *ids
+      # MusicBrainz asks clients to identify themselves: put your e-mail address or a URL here.
+      TAGARR_MB_CONTACT: ""
+    volumes:
+      - ./data/tagarr:/config
+    ports:
+      - "8689:8689"
+    restart: unless-stopped
+
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: tagarr-test-lidarr
+    environment:
+      <<: *ids
+      # Fixed API key so lidarr-init can configure it (Lidarr reads Lidarr__Auth__* from the environment).
+      Lidarr__Auth__ApiKey: 74616761727274657374737461636b31
+      Lidarr__Auth__Method: External # test stack only: no login screen
+    volumes:
+      - ./data/lidarr:/config
+      - ./data/music:/music
+    ports:
+      - "127.0.0.1:8686:8686"
+    depends_on:
+      tagarr:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # One-shot: sets Lidarr's metadata source to Tagarr and creates the /music root folder.
+  lidarr-init:
+    image: curlimages/curl:latest
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/lidarr-init.sh"]
+    environment:
+      <<: *ids
+      LIDARR_URL: http://lidarr:8686
+      LIDARR_API_KEY: 74616761727274657374737461636b31
+      TAGARR_METADATA_URL: http://tagarr:8689/api/v0.4
+    volumes:
+      - ./deploy/lidarr-init.sh:/lidarr-init.sh:ro
+      - ./data/music:/music
+    depends_on:
+      lidarr:
+        condition: service_started
+    restart: "no"

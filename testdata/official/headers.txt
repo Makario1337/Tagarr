@@ -1,0 +1,43 @@
+### root
+HTTP/2 200 
+content-type: application/json
+last-modified: Thu, 10 Dec 2026 23:54:25 GMT
+### artist_portishead
+HTTP/2 200 
+content-type: application/json
+cache-control: public,max-age=2592000
+last-modified: Fri, 04 Dec 2026 22:18:08 GMT
+### album_dummy
+HTTP/2 200 
+content-type: application/json
+cache-control: public, max-age=2592000
+last-modified: Thu, 10 Dec 2026 05:13:40 GMT
+### search_artist_portishead
+HTTP/2 200 
+content-type: application/json
+cache-control: public,max-age=259200
+last-modified: Thu, 10 Dec 2026 23:57:31 GMT
+### artist_404
+HTTP/2 404 
+content-type: application/json
+### artist_400
+HTTP/2 400 
+content-type: application/json
+### album_404
+HTTP/2 404 
+content-type: application/json
+### artist_redirect
+HTTP/2 308 
+location: ./a74b1b7f-71a5-4011-9441-d0b5e4122711
+cache-control: public, max-age=2592000
+### album_redirect
+HTTP/2 308 
+location: ./b1392450-e666-3926-a536-22c65f834433
+cache-control: public, max-age=2592000
+### recent_artist
+HTTP/2 200 
+content-type: application/json
+last-modified: Thu, 10 Dec 2026 23:56:55 GMT
+### search_notype
+HTTP/2 400 
+content-type: text/plain; charset=utf-8

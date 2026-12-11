@@ -1,0 +1,6 @@
+.git
+data
+*.db
+*.db-*
+Dockerfile
+docker-compose*.yml
