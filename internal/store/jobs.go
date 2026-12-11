@@ -369,11 +369,13 @@ func (s *Store) Reschedule(ctx context.Context, interval int64) error {
 	return nil
 }
 
-// AlbumsDueForDetails lists albums of library artists that Lidarr doesn't have (it refreshes its own albums) whose
-// data is older than olderThan (unix seconds) or missing, and that aren't held back until later (next_refresh_at).
+// AlbumsDueForDetails lists albums that Lidarr doesn't have (it refreshes its own albums) of artists Tagarr has
+// fetched (in Lidarr, or opened in Tagarr), whose data is older than olderThan (unix seconds) or missing, and that
+// aren't held back until later (next_refresh_at).
 func (s *Store) AlbumsDueForDetails(ctx context.Context, olderThan int64, limit int) ([]string, error) {
 	return s.strings(ctx, `SELECT a.id FROM albums a JOIN artists r ON r.id = a.artist_id
-		WHERE a.in_library = 0 AND a.origin != 'manual' AND r.in_library = 1
+		WHERE a.in_library = 0 AND a.origin != 'manual' AND r.origin != 'manual'
+		  AND (r.in_library = 1 OR r.last_refreshed_at IS NOT NULL)
 		  AND (a.last_refreshed_at IS NULL OR a.last_refreshed_at <= ?)
 		  AND (a.next_refresh_at IS NULL OR a.next_refresh_at <= ?)
 		ORDER BY COALESCE(a.last_refreshed_at, 0), a.id LIMIT ?`, olderThan, s.now(), limit)

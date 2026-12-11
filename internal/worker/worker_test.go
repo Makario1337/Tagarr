@@ -714,13 +714,32 @@ func TestAlbumDetailsAreFetchedInTheBackground(t *testing.T) {
 	if n := countDetails(); n != 0 {
 		t.Fatalf("queued %d while off", n)
 	}
-	// By hand: every album of the artist, at manual priority.
-	n, err := e.w.FetchArtistAlbums(ctx, artistA)
-	if err != nil || n != 60 {
-		t.Fatalf("fetch all albums: %d %v", n, err)
-	}
 	set.AlbumDays = 400
 	if err := e.w.SaveSettings(ctx, set); err == nil {
 		t.Error("400 days accepted")
+	}
+}
+
+func TestAlbumDetailsForArtistsOnlyInTagarr(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.st.SetMatchAttempt(ctx, store.Artist, artistB, discogs, "not under test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ImportArtist(ctx, artistB); err != nil { // opened in Tagarr, not added in Lidarr
+		t.Fatal(err)
+	}
+	id := albumID(1)
+	if err := e.st.EnsureEntity(ctx, store.Album, id, ids.SourceMusicBrainz, artistB); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Link(ctx, store.Album, id, ids.SourceMusicBrainz, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := e.st.QueuedJobsWithReason(ctx, ReasonAlbumDetails); n != 1 {
+		t.Errorf("queued %d album-details jobs, want 1", n)
 	}
 }

@@ -383,3 +383,22 @@ func TestAlbumFetchedAfterMatchingQueuesItsProviders(t *testing.T) {
 		t.Errorf("queued %v", q.jobs)
 	}
 }
+
+func TestArtistRefreshNowQueuesItsAlbums(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, q := newMatchSvc(t)
+	artistRes(t, svc, artistMBID)
+	q.jobs = nil
+	if err := svc.RefreshNow(ctx, store.Artist, artistMBID); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"refresh artist " + artistMBID + " ", "refresh album " + albumMBID + " ", "refresh album " + album2MBID + " "} {
+		found := false
+		for _, j := range q.jobs {
+			found = found || strings.HasPrefix(j+" ", want)
+		}
+		if !found {
+			t.Errorf("not queued: %q in %v", want, q.jobs)
+		}
+	}
+}

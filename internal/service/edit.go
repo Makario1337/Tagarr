@@ -826,5 +826,29 @@ func (s *Service) RefreshNow(ctx context.Context, t, id string) error {
 	if s.Queue == nil {
 		return s.Refresh(ctx, t, e.ID, "")
 	}
-	return s.Queue.EnqueueRefresh(context.WithoutCancel(ctx), t, e.ID, "", 5)
+	bg := context.WithoutCancel(ctx)
+	if err := s.Queue.EnqueueRefresh(bg, t, e.ID, "", 5); err != nil {
+		return err
+	}
+	if t != store.Artist {
+		return nil
+	}
+	// An artist's refresh brings its album list; each album's covers, releases and tracks need their own fetch.
+	albums, err := s.Store.AlbumsOfArtist(ctx, e.ID)
+	if err != nil {
+		return err
+	}
+	for _, aid := range albums {
+		a, err := s.Store.GetEntity(ctx, store.Album, aid)
+		if err != nil {
+			return err
+		}
+		if a == nil || a.Origin == ids.SourceManual {
+			continue
+		}
+		if err := s.Queue.EnqueueRefresh(bg, store.Album, aid, "", 5); err != nil {
+			return err
+		}
+	}
+	return nil
 }

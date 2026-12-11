@@ -94,24 +94,3 @@ func TestJobsUI(t *testing.T) {
 		t.Fatal("anonymous refresh all accepted")
 	}
 }
-
-func TestFetchAllAlbumsButton(t *testing.T) {
-	s := newStack(t)
-	if _, err := s.svc.ArtistJSON(context.Background(), portisheadID); err != nil {
-		t.Fatal(err)
-	}
-	u := setupAdmin(t, s)
-	_, body := u.get("/artists/" + portisheadID)
-	if !strings.Contains(body, "/albums/fetch") {
-		t.Fatal("no Fetch all albums button")
-	}
-	resp, _ := u.post("/artists/"+portisheadID+"/albums/fetch", nil)
-	loc := resp.Header.Get("Location")
-	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/artists/"+portisheadID+"?ok=albums&n=") || strings.HasSuffix(loc, "n=0") {
-		t.Fatalf("%d %s", resp.StatusCode, loc)
-	}
-	_, body = u.get(loc)
-	if !strings.Contains(body, "Queued ") {
-		t.Error("no flash")
-	}
-}

@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"tagarr/internal/ids"
 	"tagarr/internal/service"
 	"tagarr/internal/store"
 )
@@ -408,32 +407,6 @@ func (w *Worker) scheduleAlbumDetails(ctx context.Context) (int, error) {
 		}
 	}
 	return queued, nil
-}
-
-// FetchArtistAlbums queues a fetch of every album of an artist (manual, ahead of the background work).
-func (w *Worker) FetchArtistAlbums(ctx context.Context, artistID string) (int, error) {
-	albums, err := w.St.AlbumsOfArtist(ctx, artistID)
-	if err != nil {
-		return 0, err
-	}
-	total := 0
-	for _, id := range albums {
-		e, err := w.St.GetEntity(ctx, store.Album, id)
-		if err != nil {
-			return total, err
-		}
-		if e == nil || e.Origin == ids.SourceManual {
-			continue
-		}
-		n, err := w.Enqueue(ctx, store.Album, id, "", PriorityManual, "manual")
-		if err != nil {
-			return total, err
-		}
-		if n > 0 {
-			total++
-		}
-	}
-	return total, nil
 }
 
 func (w *Worker) scheduleEntity(ctx context.Context, t, id string) (int, error) {

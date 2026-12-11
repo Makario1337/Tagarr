@@ -440,7 +440,7 @@ func (s *Service) matchAlbums(ctx context.Context, artistID, provider string, a 
 			continue
 		}
 		linked++
-		if e, _ := s.Store.GetEntity(ctx, store.Album, r.CandidateID); e != nil && e.InLibrary && s.Queue != nil {
+		if e, _ := s.Store.GetEntity(ctx, store.Album, r.CandidateID); e != nil && (e.InLibrary || e.LastRefreshedAt > 0) && s.Queue != nil {
 			_ = s.Queue.EnqueueRefresh(context.WithoutCancel(ctx), store.Album, r.CandidateID, provider, PriorityMatch)
 		}
 	}
