@@ -151,11 +151,15 @@ func (s *Server) handleJobSettings(w http.ResponseWriter, r *http.Request) {
 	set := s.Opts.Worker.Settings()
 	hours, err1 := strconv.Atoi(strings.TrimSpace(r.PostFormValue("interval_hours")))
 	conc, err2 := strconv.Atoi(strings.TrimSpace(r.PostFormValue("concurrency")))
-	if err1 != nil || err2 != nil {
-		s.jobsError(w, r, "Enter whole numbers for the interval and the concurrency.")
+	days, err3 := set.AlbumDays, error(nil)
+	if v := strings.TrimSpace(r.PostFormValue("album_days")); v != "" { // absent: keep (older forms)
+		days, err3 = strconv.Atoi(v)
+	}
+	if err1 != nil || err2 != nil || err3 != nil {
+		s.jobsError(w, r, "Enter whole numbers for the intervals and the concurrency.")
 		return
 	}
-	set.Interval, set.Concurrency = time.Duration(hours)*time.Hour, conc
+	set.Interval, set.Concurrency, set.AlbumDays = time.Duration(hours)*time.Hour, conc, days
 	set.Paused = r.PostFormValue("paused") == "1"
 	if err := s.Opts.Worker.SaveSettings(r.Context(), set); err != nil {
 		if errors.Is(err, service.ErrInvalid) {

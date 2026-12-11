@@ -135,6 +135,11 @@ Lidarr is always answered from Tagarr's database; a background worker keeps that
   *refresh interval* (default **24 h**, 1 h – 90 days, Jobs page). A provider is skipped while its stored data is
   younger than that provider's *cache TTL* (Sources page): the effective cadence is the longer of the two. Your
   overrides are never touched by a refresh.
+- **Albums Lidarr doesn't have**: for artists in Lidarr, their other albums (e.g. singles Lidarr's metadata profile
+  filters out) are fetched in the background, so Tagarr shows their covers and tracks, and fetched again every
+  **14 days** (0 – 365, 0 = off; Jobs page). They come after all other work, at most 50 queued at a time; an album
+  that fails isn't tried again before the period is over. *Fetch all albums* on an artist page queues all of that
+  artist's albums at once.
 - **Jobs**: one job per entity and provider, kept in SQLite (`/config/tagarr.db`). Asking for the same work again
   doesn't duplicate it; it only raises the priority. Order: first-time fetches that Lidarr is waiting on to complete,
   then *Refresh now* from the UI, then *Refresh all*, then scheduled refreshes.

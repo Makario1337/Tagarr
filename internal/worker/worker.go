@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"tagarr/internal/ids"
 	"tagarr/internal/service"
 	"tagarr/internal/store"
 )
@@ -25,6 +26,7 @@ const (
 	KeyInterval    = "refresh_interval_hours"
 	KeyConcurrency = "worker_concurrency"
 	KeyPaused      = "worker_paused"
+	KeyAlbumDays   = "album_details_days"
 )
 
 // Limits for the settings.
@@ -34,10 +36,17 @@ const (
 	MaxInterval        = 90 * 24 * time.Hour
 	DefaultConcurrency = 2
 	MaxConcurrency     = 8
+	DefaultAlbumDays   = 14
+	MaxAlbumDays       = 365
+	// albumDetailsQueue caps the album-details jobs waiting at once, so they trickle in behind everything else.
+	albumDetailsQueue = 50
+	// ReasonAlbumDetails marks the background fetches of albums Lidarr doesn't have.
+	ReasonAlbumDetails = "album details"
 )
 
 // Priorities: higher runs first.
 const (
+	PriorityBackground = -1 // album details: after everything Lidarr has
 	PriorityScheduled  = 0
 	PriorityRefreshAll = 1
 	PriorityManual     = 5
@@ -49,6 +58,9 @@ type Settings struct {
 	Interval    time.Duration // how often a library entity is refreshed
 	Concurrency int           // jobs running at once (at most one per provider)
 	Paused      bool
+	// AlbumDays: albums of library artists that Lidarr doesn't have are fetched, and fetched again after this many
+	// days (0 = never in the background).
+	AlbumDays int
 }
 
 // Validate checks the settings' bounds.
@@ -59,6 +71,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Concurrency < 1 || s.Concurrency > MaxConcurrency {
 		return fmt.Errorf("%w: concurrency must be between 1 and %d", service.ErrInvalid, MaxConcurrency)
+	}
+	if s.AlbumDays < 0 || s.AlbumDays > MaxAlbumDays {
+		return fmt.Errorf("%w: the album details interval must be between 0 (off) and %d days", service.ErrInvalid, MaxAlbumDays)
 	}
 	return nil
 }
@@ -118,7 +133,14 @@ func DefaultBackoff(attempt int) time.Duration {
 
 // Load reads the saved settings and applies the refresh interval to the service.
 func (w *Worker) Load(ctx context.Context) error {
-	s := Settings{Interval: DefaultInterval, Concurrency: DefaultConcurrency}
+	s := Settings{Interval: DefaultInterval, Concurrency: DefaultConcurrency, AlbumDays: DefaultAlbumDays}
+	if v, ok, err := w.St.GetSetting(ctx, KeyAlbumDays); err != nil {
+		return err
+	} else if ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			s.AlbumDays = n
+		}
+	}
 	if v, ok, err := w.St.GetSetting(ctx, KeyInterval); err != nil {
 		return err
 	} else if ok {
@@ -137,6 +159,7 @@ func (w *Worker) Load(ctx context.Context) error {
 	if s.Validate() != nil {
 		s.Interval = min(max(s.Interval, MinInterval), MaxInterval)
 		s.Concurrency = min(max(s.Concurrency, 1), MaxConcurrency)
+		s.AlbumDays = min(max(s.AlbumDays, 0), MaxAlbumDays)
 	}
 	w.apply(s)
 	return nil
@@ -171,6 +194,7 @@ func (w *Worker) SaveSettings(ctx context.Context, s Settings) error {
 	if err := w.St.WithTx(ctx, func(st *store.Store) error {
 		for k, v := range map[string]string{
 			KeyInterval: strconv.Itoa(int(s.Interval / time.Hour)), KeyConcurrency: strconv.Itoa(s.Concurrency), KeyPaused: paused,
+			KeyAlbumDays: strconv.Itoa(s.AlbumDays),
 		} {
 			if err := st.SetSetting(ctx, k, v); err != nil {
 				return err
@@ -333,6 +357,11 @@ func (w *Worker) Schedule(ctx context.Context) (int, error) {
 			}
 		}
 	}
+	n, err := w.scheduleAlbumDetails(ctx)
+	if err != nil {
+		return queued, err
+	}
+	queued += n
 	w.mu.Lock()
 	w.lastScan, w.scanned = w.St.Now(), scanned
 	w.mu.Unlock()
@@ -341,6 +370,70 @@ func (w *Worker) Schedule(ctx context.Context) (int, error) {
 		w.Wake()
 	}
 	return queued, nil
+}
+
+// scheduleAlbumDetails queues fetches of albums Lidarr doesn't have (of artists it has) whose data is missing or
+// older than AlbumDays, a few at a time.
+func (w *Worker) scheduleAlbumDetails(ctx context.Context) (int, error) {
+	days := w.Settings().AlbumDays
+	if days <= 0 {
+		return 0, nil
+	}
+	waiting, err := w.St.QueuedJobsWithReason(ctx, ReasonAlbumDetails)
+	if err != nil || waiting >= albumDetailsQueue {
+		return 0, err
+	}
+	now := w.St.Now()
+	period := time.Duration(days) * 24 * time.Hour
+	due, err := w.St.AlbumsDueForDetails(ctx, now.Add(-period).Unix(), albumDetailsQueue-waiting)
+	if err != nil {
+		return 0, err
+	}
+	queued := 0
+	for _, id := range due {
+		provs, err := w.Svc.RefreshProviders(ctx, store.Album, id)
+		if err != nil {
+			return queued, err
+		}
+		for _, p := range provs {
+			if err := w.St.EnqueueJob(ctx, store.JobSpec{EntityType: store.Album, EntityID: id, Provider: p,
+				Priority: PriorityBackground, Reason: ReasonAlbumDetails}); err != nil {
+				return queued, err
+			}
+			queued++
+		}
+		// Not again before the period is over, even if the fetch fails (an album gone upstream isn't retried daily).
+		if err := w.St.SetNextRefresh(ctx, store.Album, id, now.Add(period)); err != nil {
+			return queued, err
+		}
+	}
+	return queued, nil
+}
+
+// FetchArtistAlbums queues a fetch of every album of an artist (manual, ahead of the background work).
+func (w *Worker) FetchArtistAlbums(ctx context.Context, artistID string) (int, error) {
+	albums, err := w.St.AlbumsOfArtist(ctx, artistID)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, id := range albums {
+		e, err := w.St.GetEntity(ctx, store.Album, id)
+		if err != nil {
+			return total, err
+		}
+		if e == nil || e.Origin == ids.SourceManual {
+			continue
+		}
+		n, err := w.Enqueue(ctx, store.Album, id, "", PriorityManual, "manual")
+		if err != nil {
+			return total, err
+		}
+		if n > 0 {
+			total++
+		}
+	}
+	return total, nil
 }
 
 func (w *Worker) scheduleEntity(ctx context.Context, t, id string) (int, error) {

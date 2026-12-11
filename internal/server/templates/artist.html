@@ -34,7 +34,9 @@
 {{if .Data.Match.Links}}{{template "providers" .Data.Match}}{{end}}
 
 <section class="card">
-  <h2>Albums</h2>
+  <div class="card-head"><h2>Albums</h2>
+    {{if not $ed.Manual}}<form method="post" action="/artists/{{$ed.Entity.ID}}/albums/fetch" title="Fetch every album's covers, release and track data now (queued as jobs)">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}"><button type="submit">{{template "icon" "refresh"}} Fetch all albums</button></form>{{end}}</div>
   {{template "discography" .Data.Disco}}
 </section>
 

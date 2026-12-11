@@ -29,6 +29,9 @@
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <label>Refresh interval <span class="input-unit"><input type="number" name="interval_hours" min="1" max="2160" required value="{{$d.Hours}}"><span>hours</span></span>
       <small class="muted">How often each artist and album in Lidarr is refreshed. A provider is skipped while its data is younger than its cache TTL (Sources page).</small></label>
+    <label>Albums Lidarr doesn't have <span class="input-unit"><input type="number" name="album_days" min="0" max="365" required value="{{$d.Settings.AlbumDays}}"><span>days</span></span>
+      <small class="muted">For artists in Lidarr, their other albums (filtered out by Lidarr's metadata profile, say) are fetched in the
+      background and again after this many days, after everything else. 0 = only when opened or with “Fetch all albums” on the artist page.</small></label>
     <label>Concurrency <input type="number" name="concurrency" min="1" max="{{$d.Max}}" required value="{{$d.Settings.Concurrency}}">
       <small class="muted">Jobs at once, across providers. Each provider runs one job at a time within its rate limit.</small></label>
     <label class="switch-row"><input type="checkbox" name="paused" value="1" {{if $d.Settings.Paused}}checked{{end}}>

@@ -35,6 +35,7 @@ func (s *Server) artistRoutes(r chi.Router) {
 	r.Post("/artists/{id}/albums", s.handleAlbumNew)
 	r.Post("/artists/{id}/link", s.handleArtistLink)
 	r.Post("/artists/{id}/refresh", s.handleRefresh(store.Artist))
+	r.Post("/artists/{id}/albums/fetch", s.handleFetchAlbums)
 	r.Post("/artists/{id}/match/{provider}", s.handleMatchSet(store.Artist))
 	r.Post("/artists/{id}/match/{provider}/unlink", s.handleMatchUnlink(store.Artist))
 	r.Post("/artists/{id}/match/{provider}/rematch", s.handleRematch)
@@ -639,6 +640,9 @@ func (s *Server) handleArtistEditor(w http.ResponseWriter, r *http.Request) {
 		p.Flash = "Linked to MusicBrainz. Lidarr moves the artist to this ID on its next refresh of it."
 	case "refresh":
 		p.Flash = "Refresh queued."
+	case "albums":
+		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+		p.Flash = fmt.Sprintf("Queued %d albums. Their covers and tracks appear as the jobs finish (see Jobs).", n)
 	}
 	s.render(w, http.StatusOK, "artist", p)
 }
@@ -978,4 +982,21 @@ func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, "/artists/"+id+"?ok=rematch")
+}
+
+func (s *Server) handleFetchAlbums(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToLower(chi.URLParam(r, "id"))
+	if s.noWorker(w, r) {
+		return
+	}
+	if e, err := s.Store.GetEntity(r.Context(), store.Artist, id); err != nil || e == nil {
+		s.errorPage(w, r, service.ErrNotFound)
+		return
+	}
+	n, err := s.Opts.Worker.FetchArtistAlbums(r.Context(), id)
+	if err != nil {
+		s.errorPage(w, r, err)
+		return
+	}
+	redirect(w, r, fmt.Sprintf("/artists/%s?ok=albums&n=%d", id, n))
 }

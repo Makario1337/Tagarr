@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -157,7 +158,7 @@ func (e *env) jobs(t *testing.T, state string) []store.Job {
 // runAll dispatches until nothing is runnable now.
 func (e *env) runAll(t *testing.T) {
 	t.Helper()
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 500; i++ {
 		n := e.w.Dispatch(context.Background())
 		e.w.Wait()
 		if n == 0 {
@@ -639,5 +640,87 @@ func TestMatchJobRunsAndMissesAreRetriedMonthly(t *testing.T) {
 	}
 	if !found {
 		t.Error("match not retried after a month")
+	}
+}
+
+// albumID makes a valid (v4) album MBID from a number.
+func albumID(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
+
+func TestAlbumDetailsAreFetchedInTheBackground(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.addArtist(t, artistA, false)
+	for i := 1; i <= 60; i++ { // albums of a library artist that Lidarr doesn't have
+		id := albumID(i)
+		if err := e.st.EnsureEntity(ctx, store.Album, id, ids.SourceMusicBrainz, artistA); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.Link(ctx, store.Album, id, ids.SourceMusicBrainz, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	countDetails := func() int {
+		n, err := e.st.QueuedJobsWithReason(ctx, ReasonAlbumDetails)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDetails(); n != albumDetailsQueue {
+		t.Fatalf("queued %d album-details jobs, want the cap %d", n, albumDetailsQueue)
+	}
+	for _, j := range e.jobs(t, "queued") {
+		if j.Reason == ReasonAlbumDetails && j.Priority != PriorityBackground {
+			t.Fatalf("priority %d", j.Priority)
+		}
+	}
+	e.runAll(t) // the fake has no albums: they fail as gone upstream
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDetails(); n != 10 {
+		t.Fatalf("next pass queued %d, want the remaining 10", n)
+	}
+	e.runAll(t)
+	// Nothing again before the period is over, even after failures.
+	e.clk.Add(13 * 24 * time.Hour)
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDetails(); n != 0 {
+		t.Fatalf("queued %d after 13 days", n)
+	}
+	e.clk.Add(2 * 24 * time.Hour)
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDetails(); n == 0 {
+		t.Fatal("not queued again after 15 days")
+	}
+	// Off: nothing new is queued.
+	e.runAll(t)
+	set := e.w.Settings()
+	set.AlbumDays = 0
+	if err := e.w.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Add(30 * 24 * time.Hour)
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDetails(); n != 0 {
+		t.Fatalf("queued %d while off", n)
+	}
+	// By hand: every album of the artist, at manual priority.
+	n, err := e.w.FetchArtistAlbums(ctx, artistA)
+	if err != nil || n != 60 {
+		t.Fatalf("fetch all albums: %d %v", n, err)
+	}
+	set.AlbumDays = 400
+	if err := e.w.SaveSettings(ctx, set); err == nil {
+		t.Error("400 days accepted")
 	}
 }
