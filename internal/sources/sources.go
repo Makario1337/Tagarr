@@ -16,7 +16,11 @@ import (
 	"tagarr/internal/httpx"
 	"tagarr/internal/ids"
 	"tagarr/internal/providers"
+	"tagarr/internal/providers/deezer"
+	"tagarr/internal/providers/discogs"
+	"tagarr/internal/providers/lastfm"
 	"tagarr/internal/providers/musicbrainz"
+	"tagarr/internal/providers/spotify"
 	"tagarr/internal/ratelimit"
 	"tagarr/internal/store"
 )
@@ -31,6 +35,7 @@ type Field struct {
 	Help        string
 	Placeholder string
 	Secret      bool // never sent back to the browser
+	Required    bool // needed before the provider can be enabled
 }
 
 // Definition describes a provider.
@@ -62,37 +67,37 @@ var Definitions = []Definition{
 		DefaultRateMs: 1100, DefaultTTL: 24 * time.Hour,
 	},
 	{
-		Name: ids.SourceDiscogs, Label: "Discogs",
-		Description: "Releases, labels and artist profiles. Needs a personal access token (60 requests/minute).",
+		Name: ids.SourceDiscogs, Label: "Discogs", Implemented: true,
+		Description: "Artist profiles, pictures, album covers, genres and styles. Needs a personal access token (60 requests/minute).",
 		SignupURL:   "https://www.discogs.com/settings/developers",
 		Fields: []Field{
-			{Key: "token", Label: "Personal access token", Secret: true},
+			{Key: "token", Label: "Personal access token", Secret: true, Required: true},
 		},
 		DefaultRateMs: 1100, DefaultTTL: 7 * 24 * time.Hour,
 	},
 	{
-		Name: ids.SourceDeezer, Label: "Deezer",
-		Description:   "Artist pictures, album covers and track lists. No credentials needed (50 requests per 5 s).",
+		Name: ids.SourceDeezer, Label: "Deezer", Implemented: true,
+		Description:   "Artist pictures, album covers and genres; full albums for artists that exist only on Deezer. No credentials needed (50 requests per 5 s).",
 		SignupURL:     "https://developers.deezer.com/api",
 		DefaultRateMs: 150, DefaultTTL: 7 * 24 * time.Hour,
 	},
 	{
-		Name: ids.SourceSpotify, Label: "Spotify",
+		Name: ids.SourceSpotify, Label: "Spotify", Implemented: true,
 		Description: "Artist images, genres and albums via the client-credentials flow. Spotify restricts some endpoints " +
 			"for new apps; Tagarr degrades gracefully when they are unavailable.",
 		SignupURL: "https://developer.spotify.com/dashboard",
 		Fields: []Field{
-			{Key: "client_id", Label: "Client ID"},
-			{Key: "client_secret", Label: "Client secret", Secret: true},
+			{Key: "client_id", Label: "Client ID", Required: true},
+			{Key: "client_secret", Label: "Client secret", Secret: true, Required: true},
 		},
 		DefaultRateMs: 250, DefaultTTL: 7 * 24 * time.Hour,
 	},
 	{
-		Name: ids.SourceLastFM, Label: "Last.fm",
-		Description: "Biographies and tags. Needs an API key.",
+		Name: ids.SourceLastFM, Label: "Last.fm", Implemented: true,
+		Description: "Artist biographies and tags (no albums, no search: it only enriches artists from other providers). Needs an API key.",
 		SignupURL:   "https://www.last.fm/api/account/create",
 		Fields: []Field{
-			{Key: "api_key", Label: "API key", Secret: true},
+			{Key: "api_key", Label: "API key", Secret: true, Required: true},
 		},
 		DefaultRateMs: 250, DefaultTTL: 7 * 24 * time.Hour,
 	},
@@ -133,6 +138,8 @@ type Manager struct {
 	Timeout time.Duration
 	// ClientHook adjusts every HTTP client built (tests: fewer retries).
 	ClientHook func(*httpx.Client)
+	// BaseURLs overrides provider API endpoints (tests).
+	BaseURLs map[string]string
 
 	mu       sync.RWMutex
 	configs  map[string]store.ProviderConfig
@@ -261,7 +268,48 @@ func (m *Manager) build(c store.ProviderConfig, lim *ratelimit.Limiter) (provide
 		}
 		return musicbrainz.New(c.Settings["base_url"], client, m.Log.With("provider", c.Name)), client, nil
 	}
-	return nil, nil, ErrNotImplemented
+	client := httpx.New(lim, m.userAgent(""), m.Timeout)
+	if m.ClientHook != nil {
+		m.ClientHook(client)
+	}
+	log := m.Log.With("provider", c.Name)
+	var p providers.Provider
+	var err error
+	switch c.Name {
+	case ids.SourceDeezer:
+		d := deezer.New(m.BaseURLs[c.Name], client, log)
+		p = d
+	case ids.SourceSpotify:
+		var sp *spotify.Provider
+		if sp, err = spotify.New(c.Settings["client_id"], c.Settings["client_secret"], client, log); err == nil {
+			if u := m.BaseURLs[c.Name]; u != "" {
+				sp.BaseURL, sp.TokenURL = u, u+"/token"
+			}
+			p = sp
+		}
+	case ids.SourceDiscogs:
+		var dg *discogs.Provider
+		if dg, err = discogs.New(c.Settings["token"], client, log); err == nil {
+			if u := m.BaseURLs[c.Name]; u != "" {
+				dg.BaseURL = u
+			}
+			p = dg
+		}
+	case ids.SourceLastFM:
+		var lf *lastfm.Provider
+		if lf, err = lastfm.New(c.Settings["api_key"], client, log); err == nil {
+			if u := m.BaseURLs[c.Name]; u != "" {
+				lf.BaseURL = u
+			}
+			p = lf
+		}
+	default:
+		return nil, nil, ErrNotImplemented
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return p, client, nil
 }
 
 // Configs returns all provider configurations by priority.
@@ -357,6 +405,13 @@ func Validate(c store.ProviderConfig) error {
 	}
 	if c.Enabled && !def.Implemented {
 		return fmt.Errorf("%s can't be enabled yet: %w", def.Label, ErrNotImplemented)
+	}
+	if c.Enabled {
+		for _, f := range def.Fields {
+			if f.Required && strings.TrimSpace(c.Settings[f.Key]) == "" {
+				return fmt.Errorf("%s needs a %s before it can be enabled", def.Label, strings.ToLower(f.Label))
+			}
+		}
 	}
 	return nil
 }

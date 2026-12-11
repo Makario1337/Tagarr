@@ -140,5 +140,6 @@ type AlbumSearchResult struct {
 	ProviderID string `json:"providerId,omitempty"`
 	Title      string `json:"title"`
 	ArtistID   string `json:"artistId"`
+	ArtistName string `json:"artistName,omitempty"`
 	Score      int    `json:"score"`
 }

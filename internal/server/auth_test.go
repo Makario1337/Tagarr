@@ -393,9 +393,9 @@ func TestSourcesUI(t *testing.T) {
 		t.Fatal("secret not cleared")
 	}
 
-	// Providers without an adapter can't be enabled; invalid values are reported.
+	// Providers that need credentials can't be enabled without them; invalid values are reported.
 	resp, body = u.do("POST", "/sources/discogs", url.Values{"enabled": {"on"}, "rate_limit_ms": {"1100"}, "cache_ttl_hours": {"24"}}, htmx)
-	if !strings.Contains(body, "later phase") {
+	if !strings.Contains(body, "needs a personal access token") {
 		t.Fatalf("enabling discogs: %s", body)
 	}
 	_, body = u.do("POST", "/sources/musicbrainz", url.Values{"enabled": {"on"}, "rate_limit_ms": {"-5"}, "cache_ttl_hours": {"24"}}, htmx)
@@ -413,9 +413,9 @@ func TestSourcesUI(t *testing.T) {
 	if !strings.Contains(body, "Connection works") {
 		t.Fatalf("test connection: %s", body)
 	}
-	_, body = u.do("POST", "/sources/deezer/test", url.Values{"rate_limit_ms": {"150"}, "cache_ttl_hours": {"24"}}, htmx)
-	if !strings.Contains(body, "later phase") {
-		t.Fatalf("test deezer: %s", body)
+	_, body = u.do("POST", "/sources/spotify/test", url.Values{"rate_limit_ms": {"250"}, "cache_ttl_hours": {"24"}}, htmx)
+	if !strings.Contains(body, "client ID and client secret are required") {
+		t.Fatalf("test spotify without credentials: %s", body)
 	}
 
 	// Reordering (drag and drop posts the full order; arrows move one step).

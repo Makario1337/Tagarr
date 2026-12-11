@@ -92,9 +92,9 @@ check("Save stayed on the page (HTMX swap, no navigation)", (await ev("location.
 await ev(`document.querySelector("#provider-musicbrainz button[hx-post$='/test']").click()`);
 const tested = await waitFor(`document.querySelector("#test-musicbrainz")?.textContent.trim().length > 0`, 25000);
 check("Test connection shows a result", tested, tested ? await ev(`document.querySelector("#test-musicbrainz").textContent.trim()`) : "no result");
-await ev(`document.querySelector("#provider-deezer button[hx-post$='/test']").click()`);
-await waitFor(`document.querySelector("#test-deezer")?.textContent.trim().length > 0`);
-check("Test on a later-phase provider explains itself", (await ev(`document.querySelector("#test-deezer").textContent`)).includes("later phase"));
+await ev(`document.querySelector("#provider-spotify button[hx-post$='/test']").click()`);
+await waitFor(`document.querySelector("#test-spotify")?.textContent.trim().length > 0`);
+check("Test without credentials explains itself", (await ev(`document.querySelector("#test-spotify").textContent`)).includes("client secret are required"));
 
 // 6. Drag and drop with real mouse events: deezer's handle onto the top card.
 const box = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return {x: r.x + r.width/2, y: r.y + r.height/2, top: r.y}; })()`);
