@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"tagarr/internal/httpx"
@@ -313,13 +314,60 @@ func (s *Service) Refresh(ctx context.Context, t, id, provider string) error {
 	return errors.Join(errs...)
 }
 
+// RefreshProviders lists the enabled providers an entity is linked to, in priority order.
+func (s *Service) RefreshProviders(ctx context.Context, t, id string) ([]string, error) {
+	links, err := s.Store.Links(ctx, t, id)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range s.Registry.Order() {
+		if _, ok := links[name]; !ok {
+			continue
+		}
+		if p, enabled := s.Registry.Get(name); p != nil && enabled {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// RefreshJob runs one background refresh job: entity t/id from one provider. It follows the ID if the entity has
+// moved since the job was queued. The note says what happened when there was nothing to do.
+func (s *Service) RefreshJob(ctx context.Context, t, id, provider string) (note string, err error) {
+	if newID, err := s.Store.ResolveAlias(ctx, t, id); err != nil {
+		return "", err
+	} else if newID != "" {
+		note = "moved to " + newID + "; "
+		id = newID
+	}
+	e, err := s.Store.GetEntity(ctx, t, id)
+	if err != nil {
+		return "", err
+	}
+	if e == nil {
+		return "", fmt.Errorf("%w: %s %s was deleted", ErrGoneUpstream, t, id)
+	}
+	links, err := s.Store.Links(ctx, t, id)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := links[provider]; !ok {
+		return note + "skipped: not linked to " + provider + " any more", nil
+	}
+	if p, enabled := s.Registry.Get(provider); p == nil || !enabled {
+		return note + "skipped: " + provider + " is disabled", nil
+	}
+	return strings.TrimSuffix(note, "; "), s.Refresh(ctx, t, id, provider)
+}
+
 func (s *Service) refreshFrom(ctx context.Context, p providers.Provider, t, id, pid string) error {
 	switch t {
 	case store.Artist:
 		a, err := p.GetArtist(ctx, pid, providers.FetchOptions{})
 		if err != nil {
 			if errors.Is(err, httpx.ErrNotFound) {
-				return fmt.Errorf("artist no longer exists upstream; keeping the stored data")
+				return fmt.Errorf("%w: artist no longer exists upstream; keeping the stored data", ErrGoneUpstream)
 			}
 			return err
 		}
@@ -340,7 +388,7 @@ func (s *Service) refreshFrom(ctx context.Context, p providers.Provider, t, id, 
 		al, err := p.GetAlbum(ctx, pid, providers.FetchOptions{})
 		if err != nil {
 			if errors.Is(err, httpx.ErrNotFound) {
-				return fmt.Errorf("album no longer exists upstream; keeping the stored data")
+				return fmt.Errorf("%w: album no longer exists upstream; keeping the stored data", ErrGoneUpstream)
 			}
 			return err
 		}

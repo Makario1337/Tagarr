@@ -4,8 +4,8 @@ A small, self-hosted replacement for Lidarr's metadata server (`api.lidarr.audio
 Tagarr answers from its local database with metadata from MusicBrainz (more providers and manual edits come in
 later phases).
 
-> Status: **phase 3** (MusicBrainz passthrough, web UI with login, provider settings, manual edits, manual artists
-> and albums). See `docs/lidarr-api-contract.md` for the API Tagarr implements.
+> Status: **phase 4** (MusicBrainz passthrough, web UI with login, provider settings, manual edits, manual artists
+> and albums, persistent background refresh worker). See `docs/lidarr-api-contract.md` for the API Tagarr implements.
 
 ## Quick start (test stack)
 
@@ -55,7 +55,12 @@ limiting) and HTTPS (for `Secure` cookies) are taken from `X-Forwarded-For` / `X
 
 ## Web UI
 
-- **Dashboard**: counts, provider status and the latest Lidarr requests.
+- **Dashboard**: counts, pending jobs, provider status and the latest Lidarr requests.
+- **Artists**: everything Tagarr knows, with thumbnails; each artist and album page shows when it was last
+  refreshed, when the next refresh is due and any queued or running job for it. Images are external URLs the
+  browser loads directly: Tagarr never downloads or stores image files.
+- **Jobs**: the background worker (see *Background refreshes*): running, queued, failed and recently finished jobs
+  (updated live), *Pause*/*Resume*, *Refresh all*, *Retry all* failed jobs, and the refresh settings.
 - **Sources**: per provider enable, priority (drag the handle or use the arrows), credentials, rate limit and
   cache TTL, plus *Test connection*. Changes apply immediately. Credentials are stored in the SQLite database in
   `/config` and are never shown again in the UI. Discogs, Deezer, Spotify and Last.fm can be configured already;
@@ -123,6 +128,29 @@ Forgot the password? Remove the accounts; the next visit shows the first-run set
 docker exec tagarr tagarr reset-auth
 ```
 
+## Background refreshes
+
+Lidarr is always answered from Tagarr's database; a background worker keeps that data fresh.
+
+- **What gets refreshed**: every artist and album Lidarr has added (non-manual). Each one is refreshed every
+  *refresh interval* (default **24 h**, 1 h – 90 days, Jobs page). A provider is skipped while its stored data is
+  younger than that provider's *cache TTL* (Sources page): the effective cadence is the longer of the two. Your
+  overrides are never touched by a refresh.
+- **Jobs**: one job per entity and provider, kept in SQLite (`/config/tagarr.db`). Asking for the same work again
+  doesn't duplicate it; it only raises the priority. Order: first-time fetches that Lidarr is waiting on to complete,
+  then *Refresh now* from the UI, then *Refresh all*, then scheduled refreshes.
+- **Rate limits and isolation**: each provider runs one job at a time, through the same rate limiter as Lidarr's
+  requests, and Lidarr's requests always go first. *Concurrency* (default **2**, max 8) is how many providers work
+  at once. A provider that is down only delays its own jobs.
+- **Failures**: a failed attempt is retried after 1, 4, 16 and 64 minutes (backoff capped at 6 h), five attempts in
+  all; then the job shows under *Failed* and the stored data stays as it was. Entities deleted upstream (or in
+  Tagarr) fail at once without retries; Lidarr keeps being served the stored data, never a 404.
+- **Restarts**: on a clean stop, running jobs go back to the queue without counting an attempt; after a crash they
+  are re-queued at startup. Queued work and the pause state survive restarts.
+- **Pause**: nothing new starts (running jobs finish). Lidarr is still answered; an artist fetched for the first
+  time while paused may stay incomplete until you resume.
+- Finished jobs are kept for 7 days (at most 2000), failed ones for 30 days.
+
 ## Configuration (environment)
 
 Everything else is configured in the UI. Variables marked *first run* only seed the database on the first start;
@@ -162,3 +190,5 @@ go run ./cmd/tagarr   # with TAGARR_CONFIG_DIR=./data/dev
 - Login rate limiting also counts failures per username: someone who can reach the login page can lock the admin
   out for up to 15 minutes. Keep the web UI on your LAN or behind a reverse proxy with its own protection.
 - Provider request/failure counters on the dashboard reset when provider settings are saved or Tagarr restarts.
+- The worker runs inside the single Tagarr process; running several Tagarr instances on one database is not
+  supported.

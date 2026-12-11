@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -23,6 +25,20 @@ var templateFS embed.FS
 
 //go:embed static
 var staticFS embed.FS
+
+// assetVersion changes whenever a static file does (cache busting for ?v=).
+var assetVersion = func() string {
+	h := sha256.New()
+	_ = fs.WalkDir(staticFS, "static", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := staticFS.ReadFile(path)
+			h.Write([]byte(path))
+			h.Write(b)
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}()
 
 func staticHandler() http.Handler {
 	sub, _ := fs.Sub(staticFS, "static")
@@ -70,11 +86,34 @@ var funcs = template.FuncMap{
 		}
 		return "ok"
 	},
-	"get":   func(m map[string]string, k string) string { return m[k] },
-	"inc":   func(i int) int { return i + 1 },
-	"dec":   func(i int) int { return i - 1 },
-	"mbURL": mbURL,
-	"has":   func(m map[string]bool, k string) bool { return m[k] },
+	"get": func(m map[string]string, k string) string { return m[k] },
+	"inc": func(i int) int { return i + 1 },
+	"sub": func(a, b int64) int64 { return a - b },
+	"add": func(a, b int) int { return a + b },
+	"until": func(ts int64) string {
+		d := time.Until(time.Unix(ts, 0))
+		switch {
+		case d <= 0:
+			return "now"
+		case d < time.Minute:
+			return fmt.Sprintf("in %ds", int(d.Seconds()))
+		case d < time.Hour:
+			return fmt.Sprintf("in %dm", int(d.Minutes()))
+		case d < 48*time.Hour:
+			return fmt.Sprintf("in %dh", int(d.Hours()))
+		}
+		return fmt.Sprintf("in %dd", int(d.Hours()/24))
+	},
+	"dec":    func(i int) int { return i - 1 },
+	"mbURL":  mbURL,
+	"assetV": func() string { return assetVersion },
+	"initial": func(name string) string {
+		for _, r := range strings.TrimSpace(name) {
+			return strings.ToUpper(string(r))
+		}
+		return "?"
+	},
+	"has": func(m map[string]bool, k string) bool { return m[k] },
 }
 
 // parseTemplates builds one template set per page: layout + partials + the page.
@@ -86,17 +125,17 @@ func parseTemplates() (map[string]*template.Template, error) {
 	out := map[string]*template.Template{}
 	for _, e := range entries {
 		name := strings.TrimSuffix(strings.TrimPrefix(e, "templates/"), ".html")
-		if name == "layout" || name == "partials" {
+		if name == "layout" || name == "partials" || name == "icons" {
 			continue
 		}
-		t, err := template.New(name).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", e)
+		t, err := template.New(name).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/icons.html", e)
 		if err != nil {
 			return nil, fmt.Errorf("template %s: %w", name, err)
 		}
 		out[name] = t
 	}
 	// Fragments for HTMX swaps.
-	t, err := template.New("partials").Funcs(funcs).ParseFS(templateFS, "templates/partials.html")
+	t, err := template.New("partials").Funcs(funcs).ParseFS(templateFS, "templates/partials.html", "templates/icons.html")
 	if err != nil {
 		return nil, err
 	}
@@ -114,12 +153,28 @@ type page struct {
 	Flash   string
 	Error   string
 	Data    any
+	Nav     navState
+}
+
+// navState is the worker summary in the sidebar.
+type navState struct {
+	Worker bool
+	Paused bool
+	Busy   int // jobs running or ready to run
+	Failed int
 }
 
 func (s *Server) newPage(w http.ResponseWriter, r *http.Request, title, active string, data any) *page {
 	p := &page{Title: title, Active: active, CSRF: s.csrfToken(w, r), Version: Version, Data: data}
 	if cur := currentUser(r); cur != nil {
 		p.User = cur.User
+		if s.Opts.Worker != nil {
+			p.Nav.Worker, p.Nav.Paused = true, s.Opts.Worker.Settings().Paused
+			if c, err := s.Store.JobCounts(r.Context()); err == nil {
+				p.Nav.Busy = c[store.JobRunning] + c[store.JobQueued] - c["waiting"]
+				p.Nav.Failed = c[store.JobFailed]
+			}
+		}
 	}
 	return p
 }
@@ -172,6 +227,7 @@ func (s *Server) uiRoutes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(s.requireUser, s.checkCSRF)
 		r.Get("/", s.handleDashboard)
+		s.jobRoutes(r)
 		r.Get("/partials/requests", s.handleRequestsPartial)
 		r.Post("/logout", s.handleLogout)
 
@@ -344,6 +400,10 @@ type dashData struct {
 	Providers []providerRow
 	Requests  []store.RequestLogEntry
 	URLs      metadataURLs
+	Jobs      map[string]int
+	Worker    bool
+	Paused    bool
+	Interval  int // hours
 }
 
 type metadataURLs struct {
@@ -389,6 +449,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := &dashData{Stats: st, Providers: s.providerRows(), Requests: reqs, URLs: s.metadataURLs(r)}
+	if s.Opts.Worker != nil {
+		set := s.Opts.Worker.Settings()
+		data.Worker, data.Paused, data.Interval = true, set.Paused, int(set.Interval/time.Hour)
+		data.Jobs, _ = s.Store.JobCounts(r.Context())
+	}
 	s.render(w, http.StatusOK, "dashboard", s.newPage(w, r, "Dashboard", "dashboard", data))
 }
 

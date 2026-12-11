@@ -507,6 +507,9 @@ type artistEditorData struct {
 	SecondaryTypes []string
 	Served         int
 	CSRF           string
+	Poster         string // image URLs: loaded by the browser, never fetched or stored by Tagarr
+	Fanart         string
+	Jobs           []store.Job // queued or running refreshes
 }
 
 type discoData struct {
@@ -518,6 +521,7 @@ type discoData struct {
 	SecondaryTypes []string
 	Served         int
 	CSRF           string
+	Covers         map[string]string // album ID → cover URL (albums with a rendered document)
 }
 
 func (s *Server) discoData(r *http.Request, ed *service.ArtistEdit) *discoData {
@@ -543,12 +547,27 @@ func (s *Server) discoData(r *http.Request, ed *service.ArtistEdit) *discoData {
 		}
 		return a.ReleaseDate < b.ReleaseDate
 	})
+	idList := make([]string, 0, len(d.Entries))
 	for _, e := range d.Entries {
 		if e.Excluded == "" {
 			d.Served++
 		}
+		idList = append(idList, e.ID)
 	}
+	d.Covers, _ = s.Store.RenderedCovers(r.Context(), idList)
 	return d
+}
+
+// pickImage returns the URL of the first image of the preferred types.
+func pickImage(images []model.Image, types ...string) string {
+	for _, t := range types {
+		for _, im := range images {
+			if strings.EqualFold(im.Type, t) && im.URL != "" {
+				return im.URL
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleArtistEditor(w http.ResponseWriter, r *http.Request) {
@@ -567,7 +586,9 @@ func (s *Server) handleArtistEditor(w http.ResponseWriter, r *http.Request) {
 		title = ed.Entity.ID
 	}
 	p := s.newPage(w, r, title, "artists", nil)
-	p.Data = &artistEditorData{Ed: ed, Rows: artistRows(ed, p.CSRF), Disco: s.discoData(r, ed), CSRF: p.CSRF}
+	jobs, _ := s.Store.OpenJobs(r.Context(), store.Artist, ed.Entity.ID)
+	p.Data = &artistEditorData{Ed: ed, Rows: artistRows(ed, p.CSRF), Disco: s.discoData(r, ed), CSRF: p.CSRF,
+		Poster: pickImage(ed.Merged.Images, "poster", "logo", "fanart"), Fanart: pickImage(ed.Merged.Images, "fanart", "banner"), Jobs: jobs}
 	switch r.URL.Query().Get("ok") {
 	case "created":
 		p.Flash = "Manual artist created. Search for it in Lidarr's \"Add New\" to add it."
@@ -706,6 +727,8 @@ type albumEditorData struct {
 	Rows     []*fieldRow
 	Releases []*releaseView
 	CSRF     string
+	Cover    string
+	Jobs     []store.Job
 }
 
 func releaseViews(ed *service.AlbumEdit, csrf string) []*releaseView {
@@ -742,7 +765,9 @@ func (s *Server) handleAlbumEditor(w http.ResponseWriter, r *http.Request) {
 		title = ed.Entity.ID
 	}
 	p := s.newPage(w, r, title, "artists", nil)
-	p.Data = &albumEditorData{Ed: ed, Rows: albumRows(ed, p.CSRF), Releases: releaseViews(ed, p.CSRF), CSRF: p.CSRF}
+	jobs, _ := s.Store.OpenJobs(r.Context(), store.Album, ed.Entity.ID)
+	p.Data = &albumEditorData{Ed: ed, Rows: albumRows(ed, p.CSRF), Releases: releaseViews(ed, p.CSRF), CSRF: p.CSRF,
+		Cover: pickImage(ed.Merged.Images, "cover", "disc"), Jobs: jobs}
 	switch r.URL.Query().Get("ok") {
 	case "created":
 		p.Flash = "Manual album created. Lidarr adds it on its next refresh of the artist."

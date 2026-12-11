@@ -198,10 +198,43 @@ await left;
 await sleep(300);
 check("delete confirms and returns to the artist list", (await ev("location.pathname")) === "/artists");
 
-// 7. Dark mode.
+// 7. Jobs page: live polling, settings, pause/resume, refresh all.
+await nav(BASE + "/jobs");
+check("jobs page in the sidebar nav", await ev(`!!document.querySelector('.nav a[href="/jobs"][aria-current=page]')`));
+let jobPolls = 0;
+const jobPollStart = events.length;
+await sleep(7000);
+jobPolls = events.slice(jobPollStart).filter((e) => e.method === "Network.requestWillBeSent" && e.params.request.url.endsWith("/partials/jobs")).length;
+check("jobs list polls every 3 s", jobPolls >= 2, `${jobPolls} poll(s) in 7 s`);
+await shot("jobs");
+// The browser blocks an out-of-range number itself; skip that to check the server's validation too.
+await ev(`document.querySelector("form[action='/jobs/settings']").noValidate = true; document.querySelector("input[name=interval_hours]").value = "0"`);
+await clickAndLoad(`document.querySelector("form[action='/jobs/settings'] button[type=submit]").click()`);
+check("invalid interval is refused with a message", await ev(`document.querySelector(".flash.bad")?.textContent.includes("refresh interval")`));
+await ev(`document.querySelector("input[name=interval_hours]").value = "12"`);
+await ev(`document.querySelector("input[name=concurrency]").value = "3"`);
+await clickAndLoad(`document.querySelector("form[action='/jobs/settings'] button[type=submit]").click()`);
+check("refresh settings saved", await ev(`document.querySelector(".flash.ok")?.textContent.includes("saved") && document.querySelector("input[name=interval_hours]").value === "12"`));
+await clickAndLoad(`document.querySelector("form[action='/jobs/pause'] button").click()`);
+check("pause shows the paused state", await ev(`document.querySelector(".nav .pill.warn")?.textContent.trim() === "paused" && !!document.querySelector("form[action='/jobs/pause'] button.primary")`));
+await shot("jobs-paused");
+await clickAndLoad(`document.querySelector("form[action='/jobs/pause'] button").click()`);
+check("resume clears it", await ev(`!document.querySelector(".nav .pill.warn")`));
+{
+  const dialog = new Promise((r) => { const h = (m) => { const msg = JSON.parse(m.data); if (msg.method === "Page.javascriptDialogOpening") { ws.removeEventListener("message", h); send("Page.handleJavaScriptDialog", { accept: true }).then(r); } }; ws.addEventListener("message", h); });
+  await clickAndLoad(`setTimeout(() => document.querySelector("form[action='/jobs/refresh-all'] button").click(), 0)`);
+  await dialog;
+  await sleep(500);
+  check("refresh all confirms and reports", await ev(`/Queued \\d+ refresh jobs/.test(document.querySelector(".flash.ok")?.textContent || "")`), await ev(`document.querySelector(".flash")?.textContent || ""`));
+}
+await nav(BASE + "/");
+check("dashboard shows the jobs tile", await ev(`!!document.querySelector('a.stat[href="/jobs"]')`));
+await shot("dashboard");
+
+// 8. Dark mode.
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 await sleep(300);
-check("dark mode applies dark background", await ev(`getComputedStyle(document.body).backgroundColor === "rgb(21, 24, 27)"`), await ev(`getComputedStyle(document.body).backgroundColor`));
+check("dark mode applies dark background", await ev(`getComputedStyle(document.body).backgroundColor === "rgb(15, 19, 22)"`), await ev(`getComputedStyle(document.body).backgroundColor`));
 await shot("sources-dark");
 await nav(BASE + "/settings");
 await shot("settings-dark");
@@ -209,10 +242,12 @@ await nav(BASE + "/");
 await shot("dashboard-dark");
 await nav(BASE + artistPath.replace(/.*/, "/artists"));
 await shot("artists-dark");
+await nav(BASE + "/jobs");
+await shot("jobs-dark");
 await collectCSP();
 
-// 8. Logout.
-await clickAndLoad(`document.querySelector("form.logout button").click()`);
+// 9. Logout.
+await clickAndLoad(`document.querySelector("form.who button").click()`);
 check("logout returns to login", (await ev("location.pathname")) === "/login");
 await nav(BASE + "/settings");
 check("after logout, pages require login again", (await ev("location.pathname")) === "/login");
@@ -221,7 +256,9 @@ await shot("login-dark");
 
 // Console/CSP.
 // The deliberately unreachable preview image is expected to fail.
-const errs = errors.filter((e) => !(e.params.entry && (e.params.entry.url || "").includes("tagarr-test.invalid")));
+// So is the 422 of the deliberately invalid refresh settings.
+const errs = errors.filter((e) => !(e.params.entry && ((e.params.entry.url || "").includes("tagarr-test.invalid") ||
+  ((e.params.entry.url || "").endsWith("/jobs/settings") && e.params.entry.text.includes("422")))));
 check("no CSP violations", allCSP.length === 0, allCSP.join(" | "));
 check("no console errors or exceptions", errs.length === 0, errs.map((e) => JSON.stringify(e.params).slice(0, 200)).join(" | "));
 

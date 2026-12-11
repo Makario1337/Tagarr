@@ -1,13 +1,13 @@
 {{define "content"}}
-<div class="title-row">
-  <h1>Artists</h1>
-  <span class="spacer"></span>
-  <a class="button" href="/artists/new">New manual artist</a>
-</div>
+<header class="page-head">
+  <div><h1>Artists</h1><p class="muted">Everything Tagarr knows: artists Lidarr has added, imported ones and your manual artists.</p></div>
+  <div class="actions"><a class="button primary" href="/artists/new">{{template "icon" "plus"}} New manual artist</a></div>
+</header>
 
 <section class="card">
+  <div class="search-box">{{template "icon" "search"}}
   <input type="search" name="q" value="{{.Data.Query}}" placeholder="Filter known artists…" aria-label="Filter known artists"
-    hx-get="/artists" hx-trigger="input changed delay:300ms, search" hx-target="#artist-table" hx-swap="outerHTML" class="wide">
+    hx-get="/artists" hx-trigger="input changed delay:300ms, search" hx-target="#artist-table" hx-swap="outerHTML"></div>
   {{template "artist-table" .Data}}
 </section>
 
@@ -17,7 +17,7 @@
   edit it before (or after) adding it in Lidarr.</p>
   <form hx-get="/artists/search" hx-target="#provider-hits" hx-swap="outerHTML" hx-indicator="#search-busy" class="inline" action="/artists/search">
     <label>Search <input type="search" name="q" required placeholder="Artist name"></label>
-    <button type="submit">Search</button>
+    <button type="submit">{{template "icon" "search"}} Search</button>
     <span id="search-busy" class="busy muted">searching…</span>
   </form>
   <div id="provider-hits"></div>

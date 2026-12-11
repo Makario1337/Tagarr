@@ -1,20 +1,29 @@
 {{define "content"}}
 {{$ed := .Data.Ed}}
-<div class="title-row">
-  <h1>{{if $ed.Merged.Name}}{{$ed.Merged.Name}}{{else}}<span class="muted">(no data)</span>{{end}}</h1>
-  {{if $ed.Manual}}<span class="badge edit">manual</span>{{end}}
-  {{if $ed.Entity.InLibrary}}<span class="badge ok">in Lidarr</span>{{end}}
-  <span class="spacer"></span>
-  <form method="post" action="/artists/{{$ed.Entity.ID}}/refresh"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-    <button type="submit">{{if $ed.Links}}Refresh from upstream{{else}}Re-render{{end}}</button></form>
-</div>
-<p class="muted small ids">
-  ID <code>{{$ed.Entity.ID}}</code>
-  {{with mbURL "artist" $ed.Entity.ID}}· <a href="{{.}}" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a>{{end}}
-  {{range $p, $pid := $ed.Links}}{{if ne $p "musicbrainz"}}· {{$p}} <code>{{$pid}}</code>{{end}}{{end}}
-  {{if $ed.OldIDs}}· previously {{range $ed.OldIDs}}<code>{{.}}</code> {{end}}{{end}}
-  · refreshed {{ago $ed.Entity.LastRefreshedAt}}
-</p>
+<section class="hero">
+  {{if .Data.Fanart}}<img class="hero-bg" src="{{.Data.Fanart}}" alt="" referrerpolicy="no-referrer">{{end}}
+  <div class="hero-body">
+    {{if .Data.Poster}}<img class="hero-art" src="{{.Data.Poster}}" alt="" referrerpolicy="no-referrer">{{else}}<span class="hero-art ph">{{initial $ed.Merged.Name}}</span>{{end}}
+    <div class="hero-text">
+      <p class="crumbs small"><a href="/artists">Artists</a> /</p>
+      <div class="title-row">
+        <h1>{{if $ed.Merged.Name}}{{$ed.Merged.Name}}{{else}}<span class="muted">(no data)</span>{{end}}</h1>
+        {{if $ed.Manual}}<span class="badge edit">manual</span>{{end}}
+        {{if $ed.Entity.InLibrary}}<span class="badge ok">in Lidarr</span>{{end}}
+      </div>
+      <p class="muted">{{with $ed.Merged.Type}}{{.}} · {{end}}{{with $ed.Merged.Disambiguation}}{{.}} · {{end}}{{.Data.Disco.Served}} of {{len .Data.Disco.Entries}} albums served</p>
+      <p class="muted small ids">
+        ID <code>{{$ed.Entity.ID}}</code>
+        {{with mbURL "artist" $ed.Entity.ID}}· <a href="{{.}}" target="_blank" rel="noopener noreferrer">MusicBrainz {{template "icon" "external"}}</a>{{end}}
+        {{range $p, $pid := $ed.Links}}{{if ne $p "musicbrainz"}}· {{$p}} <code>{{$pid}}</code>{{end}}{{end}}
+        {{if $ed.OldIDs}}· previously {{range $ed.OldIDs}}<code>{{.}}</code> {{end}}{{end}}
+      </p>
+      {{template "refresh-line" .Data}}
+    </div>
+    <form method="post" action="/artists/{{$ed.Entity.ID}}/refresh" class="hero-actions"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit" class="primary">{{template "icon" "refresh"}} {{if $ed.Links}}Refresh now{{else}}Re-render{{end}}</button></form>
+  </div>
+</section>
 
 <section class="card">
   <h2>Fields</h2>

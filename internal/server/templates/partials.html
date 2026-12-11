@@ -40,6 +40,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <div class="provider-head">
       <span class="handle" title="Drag to reorder" aria-hidden="true">⠿</span>
+      <span class="dot {{if not .Def.Implemented}}off{{else if .Cfg.Enabled}}ok{{else}}off{{end}}"></span>
       <h2>{{.Def.Label}}</h2>
       {{if .Def.Implemented}}
         <label class="switch"><input type="checkbox" name="enabled" {{if .Cfg.Enabled}}checked{{end}}> Enabled</label>
@@ -76,7 +77,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
       </label>
       <label>Cache TTL (hours)
         <input type="number" name="cache_ttl_hours" min="1" max="8760" step="any" value="{{hours .Cfg.CacheTTLSec}}">
-        <small class="muted">How long fetched data is reused before it is fetched again.</small>
+        <small class="muted">Background refreshes skip this provider until its data is this old.</small>
       </label>
     </div>
     <div class="actions">
@@ -91,7 +92,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
 
 {{define "test-result"}}<span class="badge {{if .OK}}ok{{else}}bad{{end}}">{{.Msg}}</span>{{end}}
 
-{{define "toast"}}<p class="flash bad" role="alert">{{.}}</p>{{end}}
+{{define "toast"}}<p class="flash bad" role="alert">{{template "icon" "alert"}}<span>{{.}}</span></p>{{end}}
 
 {{define "source-badge"}}{{if eq . "override"}}<span class="badge edit" title="Your override">edited</span>{{else if eq . ""}}<span class="badge muted">empty</span>{{else}}<span class="badge src" title="From {{.}}">{{.}}</span>{{end}}{{end}}
 
@@ -164,11 +165,12 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
   <p class="muted small">{{.Served}} of {{len .Entries}} albums are served to Lidarr. Lidarr removes hidden and excluded albums on its next refresh of the artist
   (Lidarr's own metadata profile may filter further).</p>
   <table class="disco">
-    <thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th></th><th>Date</th><th>Title</th><th>Type</th><th>Status</th><th></th></tr></thead>
     <tbody>
-    {{$a := .ArtistID}}
+    {{$a := .ArtistID}}{{$covers := .Covers}}
     {{range .Entries}}
       <tr class="{{if .Excluded}}excluded{{end}}">
+        <td class="cover-cell">{{with get $covers .ID}}<img class="cover" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{else}}<span class="cover ph">{{template "icon" "disc"}}</span>{{end}}</td>
         <td class="nowrap">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td><a href="/albums/{{.ID}}">{{.Title}}</a> {{if .Manual}}<span class="badge edit">manual</span>{{end}}</td>
         <td>{{.Type}}{{range .SecondaryTypes}} · {{.}}{{end}}</td>
@@ -179,7 +181,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
         </td>
       </tr>
     {{else}}
-      <tr><td colspan="5" class="muted">No albums yet.</td></tr>
+      <tr><td colspan="6" class="empty">No albums yet.</td></tr>
     {{end}}
     </tbody>
   </table>
@@ -233,24 +235,26 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
 
 {{define "artist-table"}}
 <div id="artist-table">
-<table>
+<table class="artists">
   <thead><tr><th>Artist</th><th>Source</th><th>Albums</th><th>Edits</th><th>Refreshed</th></tr></thead>
   <tbody>
   {{range .Rows}}
     <tr>
-      <td><a href="/artists/{{.ID}}">{{.Name}}</a>{{if .Disambiguation}} <span class="muted small">({{.Disambiguation}})</span>{{end}}
+      <td><a class="artist-cell" href="/artists/{{.ID}}">
+          {{if .Thumb}}<img class="thumb" src="{{.Thumb}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{else}}<span class="thumb ph">{{initial .Name}}</span>{{end}}
+          <span><strong>{{.Name}}</strong>{{if .Disambiguation}} <span class="muted small">({{.Disambiguation}})</span>{{end}}</span></a>
         {{if .InLibrary}}<span class="badge ok" title="Lidarr has fetched this artist">in Lidarr</span>{{end}}</td>
-      <td>{{if eq .Origin "manual"}}<span class="badge edit">manual</span>{{else}}{{.Origin}}{{end}}</td>
+      <td>{{if eq .Origin "manual"}}<span class="badge edit">manual</span>{{else}}<span class="badge src">{{.Origin}}</span>{{end}}</td>
       <td>{{.Albums}}</td>
-      <td>{{if .Overrides}}{{.Overrides}}{{else}}<span class="muted">—</span>{{end}}</td>
-      <td class="muted">{{ago .LastRefreshedAt}}</td>
+      <td>{{if .Overrides}}<span class="badge edit">{{.Overrides}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+      <td class="muted nowrap">{{ago .LastRefreshedAt}}</td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="muted">{{if .Query}}No artist matches “{{.Query}}”.{{else}}No artists yet: import one below, create a manual artist, or add one in Lidarr.{{end}}</td></tr>
+    <tr><td colspan="5" class="empty">{{if .Query}}No artist matches “{{.Query}}”.{{else}}No artists yet: import one below, create a manual artist, or add one in Lidarr.{{end}}</td></tr>
   {{end}}
   </tbody>
 </table>
-{{if gt .Pages 1}}<p class="muted small">Page {{.Page}} of {{.Pages}} ({{.Total}} artists).
+{{if gt .Pages 1}}<p class="pager muted small">Page {{.Page}} of {{.Pages}} ({{.Total}} artists).
   {{if gt .Page 1}}<a href="/artists?q={{.Query}}&page={{dec .Page}}">← previous</a>{{end}}
   {{if lt .Page .Pages}}<a href="/artists?q={{.Query}}&page={{inc .Page}}">next →</a>{{end}}</p>{{end}}
 </div>
@@ -278,4 +282,96 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
 </table>
 {{else if .Query}}{{if not .Error}}<p class="muted">Nothing found for “{{.Query}}”.</p>{{end}}{{end}}
 </div>
+{{end}}
+
+{{define "jobs-live"}}
+<section class="stats">
+  <div class="stat {{if .Status.Paused}}tone-warn{{else if .Counts.running}}tone-accent{{end}}">
+    <span class="stat-icon">{{if .Status.Paused}}{{template "icon" "pause"}}{{else}}{{template "icon" "activity"}}{{end}}</span>
+    <span class="num">{{.Counts.running}}</span><span>running</span>
+    <small class="muted">{{if .Status.Paused}}worker paused{{else}}up to {{.Status.Concurrency}} at once{{end}}</small></div>
+  <div class="stat"><span class="stat-icon">{{template "icon" "clock"}}</span>
+    <span class="num">{{.Counts.queued}}</span><span>queued</span>
+    <small class="muted">{{if .Counts.waiting}}{{.Counts.waiting}} waiting to retry{{else}}ready to run{{end}}</small></div>
+  <div class="stat {{if .Counts.failed}}tone-bad{{end}}"><span class="stat-icon">{{template "icon" "alert"}}</span>
+    <span class="num">{{.Counts.failed}}</span><span>failed</span><small class="muted">after all retries</small></div>
+  <div class="stat tone-ok"><span class="stat-icon">{{template "icon" "check"}}</span>
+    <span class="num">{{.Counts.done}}</span><span>done</span>
+    <small class="muted">{{if .Status.LastScan.IsZero}}scheduler starting{{else}}last check {{ago .Status.LastScan.Unix}}{{end}}</small></div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Running and queued</h2><span class="spacer"></span>
+    {{if .Queued}}<form method="post" action="/jobs/cancel-queued" data-confirm="Cancel all queued jobs?"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit" class="ghost small-btn">{{template "icon" "x"}} Cancel queued</button></form>{{end}}</div>
+  {{if or .Running .Queued}}
+  <table class="jobs">
+    <thead><tr><th>Entity</th><th>Provider</th><th>Reason</th><th>State</th><th>When</th></tr></thead>
+    <tbody>
+    {{range .Running}}{{template "job-row" .}}{{end}}
+    {{range .Queued}}{{template "job-row" .}}{{end}}
+    </tbody>
+  </table>
+  {{if gt .Counts.queued (len .Queued)}}<p class="muted small">… and {{.Counts.queued}} queued in total.</p>{{end}}
+  {{else}}<p class="empty">{{template "icon" "check"}} Nothing to do right now.</p>{{end}}
+</section>
+
+{{if .Failed}}
+<section class="card">
+  <div class="card-head"><h2>Failed</h2><span class="spacer"></span>
+    <form method="post" action="/jobs/retry-failed"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit" class="small-btn">{{template "icon" "refresh"}} Retry all</button></form>
+    <form method="post" action="/jobs/clear-failed"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit" class="ghost small-btn">{{template "icon" "trash"}} Clear</button></form></div>
+  <p class="muted small">The stored data of these entities is unchanged and still served to Lidarr.</p>
+  <table class="jobs">
+    <thead><tr><th>Entity</th><th>Provider</th><th>Attempts</th><th>Error</th><th>When</th></tr></thead>
+    <tbody>
+    {{range .Failed}}
+      <tr><td>{{template "job-entity" .}}</td><td>{{.Provider}}</td><td>{{.Attempts}}/{{.MaxAttempts}}</td>
+        <td class="err">{{.LastError}}</td><td class="muted nowrap">{{ago .FinishedAt}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+
+<section class="card">
+  <div class="card-head"><h2>Recently finished</h2><span class="spacer"></span>
+    {{if .Done}}<form method="post" action="/jobs/clear-done"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit" class="ghost small-btn">{{template "icon" "trash"}} Clear</button></form>{{end}}</div>
+  {{if .Done}}
+  <table class="jobs">
+    <thead><tr><th>Entity</th><th>Provider</th><th>Reason</th><th>Took</th><th>Finished</th></tr></thead>
+    <tbody>
+    {{range .Done}}
+      <tr><td>{{template "job-entity" .}}{{if .LastError}}<div class="muted small">{{.LastError}}</div>{{end}}</td><td>{{.Provider}}</td>
+        <td><span class="badge">{{.Reason}}</span></td><td class="muted">{{sub .FinishedAt .StartedAt}}s</td>
+        <td class="muted nowrap">{{ago .FinishedAt}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="empty muted">No finished jobs yet.</p>{{end}}
+</section>
+{{end}}
+
+{{define "job-entity"}}<a href="/{{.EntityType}}s/{{.EntityID}}">{{if .Name}}{{.Name}}{{else}}<code>{{.EntityID}}</code>{{end}}</a>
+  <span class="muted small">{{.EntityType}}</span>{{end}}
+
+{{define "job-row"}}
+<tr>
+  <td>{{template "job-entity" .}}{{if .LastError}}<div class="err small">attempt {{.Attempts}}: {{.LastError}}</div>{{end}}</td>
+  <td>{{.Provider}}</td>
+  <td><span class="badge">{{.Reason}}</span></td>
+  <td>{{if eq .State "running"}}<span class="badge ok live">running</span>{{else if .Attempts}}<span class="badge warn">retry {{inc .Attempts}}/{{.MaxAttempts}}</span>{{else}}<span class="badge muted">queued</span>{{end}}</td>
+  <td class="muted nowrap">{{if eq .State "running"}}started {{ago .StartedAt}}{{else}}{{until .RunAfter}}{{end}}</td>
+</tr>
+{{end}}
+
+{{define "refresh-line"}}{{$e := .Ed.Entity}}
+<p class="refresh-line small">
+  <span>{{template "icon" "clock"}} refreshed {{ago $e.LastRefreshedAt}}</span>
+  {{if and $e.InLibrary (not .Ed.Manual)}}{{if $e.NextRefreshAt}}<span>next {{until $e.NextRefreshAt}}</span>{{end}}{{else if not .Ed.Links}}<span class="muted">nothing upstream to refresh</span>{{else}}<span class="muted">refreshed on schedule once Lidarr has it</span>{{end}}
+  {{range .Jobs}}<a href="/jobs" class="badge {{if eq .State "running"}}ok live{{else if .Attempts}}warn{{else}}muted{{end}}">{{.Provider}}: {{if eq .State "running"}}refreshing{{else if .Attempts}}retrying {{until .RunAfter}}{{else}}queued{{end}}</a>{{end}}
+</p>
 {{end}}

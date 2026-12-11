@@ -22,6 +22,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrUnavailable: nothing stored and the upstream can't be asked right now.
 	ErrUnavailable = errors.New("temporarily unavailable")
+	// ErrGoneUpstream: a background refresh found the entity deleted (upstream or locally). Retrying won't help.
+	ErrGoneUpstream = errors.New("gone")
 )
 
 // RedirectError tells the API to answer 308 to the new ID.

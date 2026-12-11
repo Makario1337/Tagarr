@@ -1,0 +1,40 @@
+{{define "content"}}
+{{$d := .Data}}
+<header class="page-head">
+  <div>
+    <h1>Jobs</h1>
+    <p class="muted">Background refreshes keep the stored metadata fresh. Lidarr is always answered from the database, never by waiting for a job.</p>
+  </div>
+  {{if $d.Live.Enabled}}
+  <div class="actions">
+    <form method="post" action="/jobs/pause"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      {{if $d.Settings.Paused}}<input type="hidden" name="paused" value="0"><button type="submit" class="primary">{{template "icon" "play"}} Resume</button>
+      {{else}}<input type="hidden" name="paused" value="1"><button type="submit">{{template "icon" "pause"}} Pause</button>{{end}}</form>
+    <form method="post" action="/jobs/refresh-all" data-confirm="Queue a refresh of every artist and album in Lidarr, from every provider, ignoring cache ages?">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}"><button type="submit">{{template "icon" "refresh"}} Refresh all</button></form>
+  </div>
+  {{end}}
+</header>
+
+{{if not $d.Live.Enabled}}
+<section class="card"><p class="muted">The background worker is not running.</p></section>
+{{else}}
+<div hx-get="/partials/jobs" hx-trigger="every 3s" hx-swap="innerHTML">
+  {{template "jobs-live" $d.Live}}
+</div>
+
+<section class="card">
+  <h2>Refresh settings</h2>
+  <form method="post" action="/jobs/settings" class="settings-row">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Refresh interval <span class="input-unit"><input type="number" name="interval_hours" min="1" max="2160" required value="{{$d.Hours}}"><span>hours</span></span>
+      <small class="muted">How often each artist and album in Lidarr is refreshed. A provider is skipped while its data is younger than its cache TTL (Sources page).</small></label>
+    <label>Concurrency <input type="number" name="concurrency" min="1" max="{{$d.Max}}" required value="{{$d.Settings.Concurrency}}">
+      <small class="muted">Jobs at once, across providers. Each provider runs one job at a time within its rate limit.</small></label>
+    <label class="switch-row"><input type="checkbox" name="paused" value="1" {{if $d.Settings.Paused}}checked{{end}}>
+      <span><strong>Paused</strong><br><small class="muted">Nothing new starts. Partial first-time fetches stay incomplete until resumed.</small></span></label>
+    <div><button type="submit" class="primary">Save</button></div>
+  </form>
+</section>
+{{end}}
+{{end}}

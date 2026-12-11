@@ -21,6 +21,7 @@ import (
 	"tagarr/internal/service"
 	"tagarr/internal/sources"
 	"tagarr/internal/store"
+	"tagarr/internal/worker"
 )
 
 var version = "dev"
@@ -155,12 +156,15 @@ func run() error {
 	if err := svc.CheckIDs(ctx); err != nil {
 		return err
 	}
-	q := service.NewMemQueue(svc, log)
-	svc.Queue = q
+	wk := worker.New(svc, log, src.CacheTTL)
+	if err := wk.Load(ctx); err != nil {
+		return fmt.Errorf("worker settings: %w", err)
+	}
+	svc.Queue = wk
 
 	srv, err := server.New(ctx, svc, st, log, server.Options{
 		Sources: src, LevelVar: levelVar, Proxies: proxies, InsecureCookies: cfg.DisableSecure,
-		EnvAuthMode: cfg.MetadataAuth, EnvAPIKey: cfg.MetadataAPIKey,
+		EnvAuthMode: cfg.MetadataAuth, EnvAPIKey: cfg.MetadataAPIKey, Worker: wk,
 	})
 	if err != nil {
 		return err
@@ -177,7 +181,8 @@ func run() error {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 	go srv.Run(bgCtx)
-	go q.Run(bgCtx)
+	workerDone := make(chan struct{})
+	go func() { wk.Run(bgCtx); close(workerDone) }()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -202,6 +207,11 @@ func run() error {
 		log.Warn("http shutdown", "err", err)
 	}
 	bgCancel()
+	select { // running jobs are put back in the queue before the database closes
+	case <-workerDone:
+	case <-time.After(15 * time.Second):
+		log.Warn("worker did not stop in time")
+	}
 	log.Info("stopped")
 	return nil
 }

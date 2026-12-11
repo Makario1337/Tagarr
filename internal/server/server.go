@@ -17,6 +17,7 @@ import (
 	"tagarr/internal/service"
 	"tagarr/internal/sources"
 	"tagarr/internal/store"
+	"tagarr/internal/worker"
 )
 
 type Server struct {
@@ -41,6 +42,7 @@ type Options struct {
 	InsecureCookies bool           // never set the Secure cookie flag
 	EnvAuthMode     string         // TAGARR_METADATA_AUTH: wins over the UI setting
 	EnvAPIKey       string         // TAGARR_METADATA_API_KEY: wins over the UI setting
+	Worker          *worker.Worker // background refresh worker (may be nil in tests: the jobs page is then off)
 }
 
 func New(ctx context.Context, svc *service.Service, st *store.Store, log *slog.Logger, opts Options) (*Server, error) {

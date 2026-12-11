@@ -1,24 +1,32 @@
 {{define "content"}}
 {{$ed := .Data.Ed}}
-<p class="muted small"><a href="/artists/{{$ed.Merged.ArtistID}}">← {{if $ed.ArtistName}}{{$ed.ArtistName}}{{else}}artist{{end}}</a></p>
-<div class="title-row">
-  <h1>{{if $ed.Merged.Title}}{{$ed.Merged.Title}}{{else}}<span class="muted">(no data)</span>{{end}}</h1>
-  {{if $ed.Manual}}<span class="badge edit">manual</span>{{end}}
-  {{if $ed.Hidden}}<span class="badge warn" title="Not in the artist's album list served to Lidarr">{{$ed.Hidden}}</span>{{end}}
-  {{if $ed.Entity.InLibrary}}<span class="badge ok">in Lidarr</span>{{end}}
-  <span class="spacer"></span>
-  {{if $ed.Links}}<form method="post" action="/albums/{{$ed.Entity.ID}}/refresh"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-    <button type="submit">Refresh from upstream</button></form>{{end}}
-</div>
-<p class="muted small ids">ID <code>{{$ed.Entity.ID}}</code>
-  {{with mbURL "album" $ed.Entity.ID}}· <a href="{{.}}" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a>{{end}}</p>
+<section class="hero">
+  <div class="hero-body">
+    {{if .Data.Cover}}<img class="hero-art square" src="{{.Data.Cover}}" alt="" referrerpolicy="no-referrer">{{else}}<span class="hero-art square ph">{{template "icon" "disc"}}</span>{{end}}
+    <div class="hero-text">
+      <p class="crumbs small"><a href="/artists">Artists</a> / <a href="/artists/{{$ed.Merged.ArtistID}}">{{if $ed.ArtistName}}{{$ed.ArtistName}}{{else}}artist{{end}}</a> /</p>
+      <div class="title-row">
+        <h1>{{if $ed.Merged.Title}}{{$ed.Merged.Title}}{{else}}<span class="muted">(no data)</span>{{end}}</h1>
+        {{if $ed.Manual}}<span class="badge edit">manual</span>{{end}}
+        {{if $ed.Hidden}}<span class="badge warn" title="Not in the artist's album list served to Lidarr">{{$ed.Hidden}}</span>{{end}}
+        {{if $ed.Entity.InLibrary}}<span class="badge ok">in Lidarr</span>{{end}}
+      </div>
+      <p class="muted">{{with $ed.Merged.Type}}{{.}}{{end}}{{range $ed.Merged.SecondaryTypes}} · {{.}}{{end}}{{with $ed.Merged.ReleaseDate}} · {{.}}{{end}} · {{len $ed.Merged.Releases}} releases</p>
+      <p class="muted small ids">ID <code>{{$ed.Entity.ID}}</code>
+        {{with mbURL "album" $ed.Entity.ID}}· <a href="{{.}}" target="_blank" rel="noopener noreferrer">MusicBrainz {{template "icon" "external"}}</a>{{end}}</p>
+      {{template "refresh-line" .Data}}
+    </div>
+    {{if $ed.Links}}<form method="post" action="/albums/{{$ed.Entity.ID}}/refresh" class="hero-actions"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit" class="primary">{{template "icon" "refresh"}} Refresh now</button></form>{{end}}
+  </div>
+</section>
 
 <section class="card">
   <h2>Fields</h2>
   <div class="fields">{{range .Data.Rows}}{{template "field-row" .}}{{end}}</div>
 </section>
 
-<h2>Releases and tracks</h2>
+<h2 class="section-title">Releases and tracks</h2>
 {{range .Data.Releases}}{{template "release" .}}{{else}}<p class="muted">No releases.</p>{{end}}
 
 {{if $ed.Manual}}

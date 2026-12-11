@@ -7,34 +7,39 @@
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
 <meta name="csrf-token" content="{{.CSRF}}">
 <title>{{.Title}} · Tagarr</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app.css?v={{assetV}}">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <script src="/static/htmx.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<script src="/static/app.js?v={{assetV}}" defer></script>
 </head>
-<body hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<body hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' class="{{if .User}}app{{else}}bare{{end}}">
 {{if .User}}
-<header class="top">
-  <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="22" height="22"> Tagarr</a>
-  <nav>
-    <a href="/" {{if eq .Active "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
-    <a href="/artists" {{if eq .Active "artists"}}aria-current="page"{{end}}>Artists</a>
-    <a href="/sources" {{if eq .Active "sources"}}aria-current="page"{{end}}>Sources</a>
-    <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
+<aside class="sidebar">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="28" height="28"><span>Tagarr</span></a>
+  <nav class="nav" aria-label="Main">
+    <a href="/" {{if eq .Active "dashboard"}}aria-current="page"{{end}}>{{template "icon" "dashboard"}}<span>Dashboard</span></a>
+    <a href="/artists" {{if eq .Active "artists"}}aria-current="page"{{end}}>{{template "icon" "artists"}}<span>Artists</span></a>
+    <a href="/jobs" {{if eq .Active "jobs"}}aria-current="page"{{end}}>{{template "icon" "jobs"}}<span>Jobs</span>
+      {{if .Nav.Paused}}<span class="pill warn" title="Worker paused">paused</span>
+      {{else if .Nav.Failed}}<span class="pill bad" title="Failed jobs">{{.Nav.Failed}}</span>
+      {{else if .Nav.Busy}}<span class="pill" title="Jobs running or ready">{{.Nav.Busy}}</span>{{end}}</a>
+    <a href="/sources" {{if eq .Active "sources"}}aria-current="page"{{end}}>{{template "icon" "sources"}}<span>Sources</span></a>
+    <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Settings</span></a>
   </nav>
-  <form method="post" action="/logout" class="logout">
+  <form method="post" action="/logout" class="who">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
-    <span class="muted">{{.User.Username}}</span>
-    <button class="link" type="submit">Log out</button>
+    <span class="avatar" aria-hidden="true">{{template "icon" "user"}}</span>
+    <span class="who-name">{{.User.Username}}</span>
+    <button class="ghost icon-only" type="submit" title="Log out" aria-label="Log out">{{template "icon" "logout"}}</button>
   </form>
-</header>
+  <p class="version muted">Tagarr {{.Version}}</p>
+</aside>
 {{end}}
 <main class="{{if not .User}}narrow{{end}}">
-  {{if .Flash}}<p class="flash ok" role="status">{{.Flash}}</p>{{end}}
-  {{if .Error}}<p class="flash bad" role="alert">{{.Error}}</p>{{end}}
+  {{if .Flash}}<p class="flash ok" role="status">{{template "icon" "check"}}<span>{{.Flash}}</span></p>{{end}}
+  {{if .Error}}<p class="flash bad" role="alert">{{template "icon" "alert"}}<span>{{.Error}}</span></p>{{end}}
   <div id="toast" aria-live="polite"></div>
   {{template "content" .}}
 </main>
-<footer class="muted">Tagarr {{.Version}}</footer>
 </body>
 </html>{{end}}

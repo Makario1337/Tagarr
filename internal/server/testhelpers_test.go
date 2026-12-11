@@ -23,6 +23,7 @@ import (
 	"tagarr/internal/service"
 	"tagarr/internal/sources"
 	"tagarr/internal/store"
+	"tagarr/internal/worker"
 )
 
 const (
@@ -90,6 +91,7 @@ type stack struct {
 	store   *store.Store
 	server  *Server
 	sources *sources.Manager
+	worker  *worker.Worker // not running and not the service's queue: tests drive it directly
 }
 
 func newStack(t testing.TB) *stack { return newStackWith(t, nil) }
@@ -123,7 +125,11 @@ func newStackWith(t testing.TB, optFn func(*Options)) *stack {
 		t.Fatal(err)
 	}
 	svc.ProviderTTL = src.CacheTTL
-	opts := Options{Sources: src, LevelVar: new(slog.LevelVar)}
+	wk := worker.New(svc, log, src.CacheTTL)
+	if err := wk.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Sources: src, LevelVar: new(slog.LevelVar), Worker: wk}
 	if optFn != nil {
 		optFn(&opts)
 	}
@@ -133,7 +139,7 @@ func newStackWith(t testing.TB, optFn func(*Options)) *stack {
 	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &stack{srv: ts, mb: fmb, svc: svc, store: st, server: s, sources: src}
+	return &stack{srv: ts, mb: fmb, svc: svc, store: st, server: s, sources: src, worker: wk}
 }
 
 func (s *stack) get(t testing.TB, path string) (int, http.Header, []byte) {
