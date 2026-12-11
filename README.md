@@ -1,11 +1,11 @@
 # Tagarr
 
 A small, self-hosted replacement for Lidarr's metadata server (`api.lidarr.audio`). Lidarr points at Tagarr;
-Tagarr answers from its local database with metadata from MusicBrainz (more providers and manual edits come in
-later phases).
+Tagarr answers from its local database with metadata from MusicBrainz, enriched by Discogs, Deezer, Spotify and
+Last.fm, and with your own edits on top.
 
-> Status: **phase 4** (MusicBrainz passthrough, web UI with login, provider settings, manual edits, manual artists
-> and albums, persistent background refresh worker). See `docs/lidarr-api-contract.md` for the API Tagarr implements.
+> Status: **phase 5** (MusicBrainz passthrough, web UI with login, provider settings, manual edits, manual artists
+> and albums, persistent background refresh worker, Discogs/Deezer/Spotify/Last.fm with cross-provider matching). See `docs/lidarr-api-contract.md` for the API Tagarr implements.
 
 ## Quick start (test stack)
 
@@ -63,8 +63,7 @@ limiting) and HTTPS (for `Secure` cookies) are taken from `X-Forwarded-For` / `X
   (updated live), *Pause*/*Resume*, *Refresh all*, *Retry all* failed jobs, and the refresh settings.
 - **Sources**: per provider enable, priority (drag the handle or use the arrows), credentials, rate limit and
   cache TTL, plus *Test connection*. Changes apply immediately. Credentials are stored in the SQLite database in
-  `/config` and are never shown again in the UI. Discogs, Deezer, Spotify and Last.fm can be configured already;
-  their adapters arrive in phase 5. The public musicbrainz.org server is never queried faster than once per
+  `/config` and are never shown again in the UI (see *Other providers*). The public musicbrainz.org server is never queried faster than once per
   second, whatever the rate limit says; a mirror can go as fast as you like.
 - **Settings**: account (username and password), metadata API access mode and key, log level, clearing the search
   cache.
@@ -151,6 +150,49 @@ Lidarr is always answered from Tagarr's database; a background worker keeps that
   time while paused may stay incomplete until you resume.
 - Finished jobs are kept for 7 days (at most 2000), failed ones for 30 days.
 
+## Other providers
+
+MusicBrainz is enabled by default and is where artists normally come from. The others are off until you enable
+them under **Sources**:
+
+| Provider | Credentials | Adds |
+|---|---|---|
+| Deezer | none | images (artist picture, album covers), genres, links; searchable |
+| Discogs | personal access token (discogs.com → Settings → Developers) | profile text, images, genres/styles, links; searchable |
+| Spotify | client ID and secret of an app (developer.spotify.com dashboard) | images, genres, popularity; searchable |
+| Last.fm | API key (last.fm/api/account/create) | biography and tags for artists (no albums, no search) |
+
+A provider that needs credentials can't be enabled without them. Spotify restricts some endpoints for new apps:
+when it refuses one (HTTP 403), Tagarr logs it once and goes on without that data.
+
+**Structure comes from one provider.** Every artist and album belongs to the provider it was found on (its
+*origin*, almost always MusicBrainz). Only the origin decides the name, title, type, release date, the artist's
+album list and the tracks, and with them every ID Lidarr is served. Other providers are *matched* to the entity and
+only add overview, disambiguation, aliases, genres, images, links and ratings; for those fields the first provider
+in the Sources order with a value wins, and your edits win over all of them. Enabling, disabling or reordering
+providers therefore never changes IDs, album lists or track lists in Lidarr.
+
+**Matching**, strongest evidence first:
+
+1. your choice (a link you set or removed on the artist or album page),
+2. a link in MusicBrainz: the artist's or release group's / release's URL relationships to Discogs, Deezer or
+   Spotify (Last.fm is looked up by MBID),
+3. a fuzzy match: artists by name, with namesakes told apart by shared album titles; albums by title (edition
+   qualifiers like "Deluxe" or "Remastered" ignored), year, track count and type. Unsure or tied matches are
+   left unmatched.
+
+New artists are matched in the background right after Lidarr first fetches them; library artists without a match
+on a provider are tried again every 30 days. An artist's albums are matched every time the provider's artist data
+is fetched; a newly matched album Lidarr has is then refreshed from that provider. Provider albums that match no
+album (other editions, releases MusicBrainz doesn't have) are listed on the artist page but never added as albums.
+Each artist and album page has a **Providers** card: what is linked and how (*linked in MusicBrainz*, *matched
+93%*, *same name*, *set by you*), a field to link an ID or pasted URL by hand, *Unlink* (remembered: that ID is not
+matched again) and, for artists, *Search again*.
+
+Searches show each artist or album once: a hit from a lower provider that is already linked, or has the same name
+(and artist) as a higher hit, is dropped. A provider's own hit that is later matched to a MusicBrainz artist
+becomes an alias of it, so Lidarr is redirected if it had added it.
+
 ## Configuration (environment)
 
 Everything else is configured in the UI. Variables marked *first run* only seed the database on the first start;
@@ -173,6 +215,15 @@ after that the UI value is used.
 | `TAGARR_INSECURE_COOKIES` | `false` | `true`: never set the `Secure` cookie flag |
 | `TAGARR_ONDEMAND_BUDGET_SECONDS` | `60` | how long a first-time artist fetch may take before answering (5–90) |
 
+## Backing up `/config`
+
+All state is the SQLite database `/config/tagarr.db`: the admin account, provider settings and credentials, your
+edits and manual artists, provider links and match decisions, the job queue and the metadata cache. Back it up
+with the container stopped (`docker compose stop tagarr`, copy the whole `/config` directory including any
+`tagarr.db-wal`/`-shm` files, start again). Restoring is copying it back. Losing the database is not fatal for
+MusicBrainz artists (they are fetched again), but manual artists, edits and match decisions are gone, and manual
+artists Lidarr has would then answer 503 until restored.
+
 ## Development
 
 ```sh
@@ -190,5 +241,11 @@ go run ./cmd/tagarr   # with TAGARR_CONFIG_DIR=./data/dev
 - Login rate limiting also counts failures per username: someone who can reach the login page can lock the admin
   out for up to 15 minutes. Keep the web UI on your LAN or behind a reverse proxy with its own protection.
 - Provider request/failure counters on the dashboard reset when provider settings are saved or Tagarr restarts.
+- Matching is per provider and needs the origin's album list: artists that come from Deezer, Spotify or Discogs (a
+  search hit Lidarr added) are not matched to MusicBrainz automatically; manual artists aren't matched at all
+  (link a manual artist to MusicBrainz instead).
+- A provider album is linked to one album only; other editions of it are reported, not merged.
+- Deezer, Spotify and Discogs adapters were tested against recorded responses; only Deezer (which needs no
+  credentials) has been checked against the live service.
 - The worker runs inside the single Tagarr process; running several Tagarr instances on one database is not
   supported.

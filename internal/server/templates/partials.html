@@ -420,7 +420,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
   remove here sticks.</p>{{end}}
   {{range .Unmatched}}
     <details class="unmatched">
-      <summary>{{len .Albums}} {{.Label}} album{{if ne (len .Albums) 1}}s{{end}} not matched to any album here</summary>
+      <summary>{{len .Albums}} {{.Label}} album{{if ne (len .Albums) 1}}s{{end}} not linked to any album here</summary>
       <p class="muted small">Other editions, releases MusicBrainz doesn't list, or matches too uncertain to make. To link one, open the album
       here and paste its {{.Label}} link under Providers.</p>
       <ul>{{range .Albums}}<li>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}

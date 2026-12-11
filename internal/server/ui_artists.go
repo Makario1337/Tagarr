@@ -531,8 +531,13 @@ type matchData struct {
 func (s *Server) matchData(r *http.Request, t, id, csrf string) *matchData {
 	m := &matchData{Type: t, ID: id, CSRF: csrf}
 	m.Links, _ = s.Svc.ProviderLinks(r.Context(), t, id)
+	linked := false
 	for _, l := range m.Links {
 		m.Editable = m.Editable || l.Matchable
+		linked = linked || l.ProviderID != ""
+	}
+	if !m.Editable && !linked {
+		m.Links = nil // a manual entity: nothing to show (it has its own "Link to MusicBrainz" card)
 	}
 	if t == store.Artist {
 		m.Unmatched, _ = s.Svc.UnmatchedAlbums(r.Context(), id)

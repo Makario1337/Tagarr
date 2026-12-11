@@ -140,6 +140,31 @@ check("order restored", await waitFor(`[...document.querySelectorAll("#provider-
 await collectCSP();
 await shot("sources-light");
 
+// 6a. Matching: enable Deezer (no credentials needed), fetch Portishead as Lidarr would, watch Deezer get matched.
+await nav(BASE + "/sources");
+await ev(`(() => { const f = document.querySelector("#provider-deezer form"); f.enabled.checked = true; f.querySelector("button[type=submit]").click(); })()`);
+check("Deezer can be enabled", await waitFor(`document.querySelector("#provider-deezer")?.textContent.includes("Saved.")`), "");
+const portishead = "8f6bd1e4-fbe1-4f50-aa9b-94c450ec0f11";
+await ev(`fetch("/api/v0.4/artist/${portishead}").then(r => r.status)`);
+let matched = false;
+for (let i = 0; i < 20 && !matched; i++) {
+  await nav(BASE + "/artists/" + portishead);
+  matched = await ev(`[...document.querySelectorAll("#providers tr")].some(r => r.textContent.includes("Deezer") && r.textContent.includes("linked in MusicBrainz"))`);
+  if (!matched) await sleep(1500);
+}
+check("Deezer is matched through the MusicBrainz link", matched);
+check("origin row is marked as the source", await ev(`[...document.querySelectorAll("#providers tr")].some(r => r.textContent.includes("MusicBrainz") && r.querySelector(".badge.src"))`));
+// Albums are matched right after the artist link (same job): reload until they show.
+let badges = 0;
+for (let i = 0; i < 10 && badges <= 3; i++) {
+  await nav(BASE + "/artists/" + portishead);
+  badges = await ev(`document.querySelectorAll("#discography .badge.muted").length`);
+  if (badges <= 3) await sleep(1000);
+}
+check("discography shows Deezer badges", badges > 3, String(badges));
+await collectCSP();
+await shot("artist-providers");
+
 // 6b. Artist editor (manual artist: no upstream needed).
 await nav(BASE + "/artists/new");
 await clickAndLoad(`(() => { const f = document.querySelector("form[action='/artists/new']"); f.name.value = "UI Test Band"; f.type.value = "Group"; f.requestSubmit(); })()`);
@@ -234,7 +259,9 @@ await shot("dashboard");
 // 8. Dark mode.
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 await sleep(300);
-check("dark mode applies dark background", await ev(`getComputedStyle(document.body).backgroundColor === "rgb(15, 19, 22)"`), await ev(`getComputedStyle(document.body).backgroundColor`));
+// (body.app's background is a gradient built from --bg, so check the theme variable.)
+check("dark mode applies dark background", await ev(`getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() === "#0f1316"`),
+  await ev(`getComputedStyle(document.documentElement).getPropertyValue("--bg")`));
 await shot("sources-dark");
 await nav(BASE + "/settings");
 await shot("settings-dark");

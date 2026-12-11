@@ -31,12 +31,12 @@
   <div class="fields">{{range .Data.Rows}}{{template "field-row" .}}{{end}}</div>
 </section>
 
+{{if .Data.Match.Links}}{{template "providers" .Data.Match}}{{end}}
+
 <section class="card">
   <h2>Albums</h2>
   {{template "discography" .Data.Disco}}
 </section>
-
-{{if .Data.Match.Links}}{{template "providers" .Data.Match}}{{end}}
 
 <section class="card">
   <h2>Add a manual album</h2>
