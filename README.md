@@ -189,6 +189,12 @@ Each artist and album page has a **Providers** card: what is linked and how (*li
 93%*, *same name*, *set by you*), a field to link an ID or pasted URL by hand, *Unlink* (remembered: that ID is not
 matched again) and, for artists, *Search again*.
 
+**Duplicate albums.** MusicBrainz sometimes lists one album twice (entries added from different stores and never
+merged). Albums of an artist with the same title (case, accents and punctuation aside), the same full release date,
+type and secondary types, and no disambiguation on either are served as one. The survivor keeps its MusicBrainz ID:
+the one Lidarr already has, else the one MusicBrainz links to stores. The other ID redirects to it and is listed in
+its `oldids`, so Lidarr merges the two. Merging them on MusicBrainz itself is still the proper fix.
+
 Searches show each artist or album once: a hit from a lower provider that is already linked, or has the same name
 (and artist) as a higher hit, is dropped. A provider's own hit that is later matched to a MusicBrainz artist
 becomes an alias of it, so Lidarr is redirected if it had added it.

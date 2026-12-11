@@ -376,10 +376,35 @@ func (s *Service) matchAlbums(ctx context.Context, artistID, provider string, a 
 	if err != nil || origin == nil {
 		return err
 	}
+	listed := make([]string, len(origin.Albums))
+	for i, al := range origin.Albums {
+		listed[i] = al.ID
+	}
+	aliased, err := s.Store.Aliased(ctx, store.Album, listed)
+	if err != nil {
+		return err
+	}
 	cands := make([]match.Candidate, 0, len(origin.Albums))
+	idx := map[string]int{}
 	for _, al := range origin.Albums {
-		cands = append(cands, match.Candidate{ID: al.ID, Title: al.Title, Date: al.ReleaseDate, Type: al.Type,
-			Secondary: al.SecondaryTypes, TrackCount: al.TrackCount, Refs: al.Refs})
+		if aliased[al.ID] == "" {
+			idx[al.ID] = len(cands)
+			cands = append(cands, match.Candidate{ID: al.ID, Title: al.Title, Date: al.ReleaseDate, Type: al.Type,
+				Secondary: al.SecondaryTypes, TrackCount: al.TrackCount, Refs: al.Refs})
+		}
+	}
+	// A merged duplicate's store links count for the album it was merged into.
+	for _, al := range origin.Albums {
+		i, ok := idx[aliased[al.ID]]
+		if !ok {
+			continue
+		}
+		for k, v := range al.Refs {
+			if cands[i].Refs == nil {
+				cands[i].Refs = map[string][]string{}
+			}
+			cands[i].Refs[k] = append(cands[i].Refs[k], v...)
+		}
 	}
 	items := make([]match.Item, 0, len(a.Albums))
 	for _, al := range a.Albums {

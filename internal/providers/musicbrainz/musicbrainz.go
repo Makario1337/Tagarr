@@ -368,6 +368,7 @@ func MapDiscography(artistID string, rgs []mbReleaseGroup, statuses map[string][
 			SecondaryTypes:  sortedCopy(rg.SecondaryTypes),
 			ReleaseStatuses: st,
 			ReleaseDate:     providers.FullDate(rg.FirstReleaseDate),
+			Disambiguation:  rg.Disambiguation,
 			Refs:            AlbumRefs(rg.Relations),
 		})
 	}

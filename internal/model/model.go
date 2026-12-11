@@ -58,6 +58,8 @@ type AlbumSummary struct {
 	ReleaseStatuses []string `json:"releaseStatuses,omitempty"`
 	ReleaseDate     string   `json:"releaseDate,omitempty"` // YYYY-MM-DD or ""
 	Rating          *Rating  `json:"rating,omitempty"`
+	// Disambiguation tells same-titled albums apart (MusicBrainz); albums without one may be duplicates.
+	Disambiguation string `json:"disambiguation,omitempty"`
 	// TrackCount of the provider's album (0 = unknown); used for matching across providers.
 	TrackCount int `json:"trackCount,omitempty"`
 	// Refs are IDs of this album on other providers that the provider itself links (MusicBrainz url-rels), by

@@ -342,6 +342,10 @@ func NormalizeName(s string) string {
 
 var ligatures = strings.NewReplacer("æ", "ae", "œ", "oe", "ø", "o", "ß", "ss", "ł", "l", "đ", "d", "þ", "th", "ð", "d", "&", " and ")
 
+// FoldTitle folds case, accents and punctuation but keeps every word ("S.U.L." = "s u l"); unlike NormalizeTitle it
+// keeps edition qualifiers, so "Dummy" and "Dummy (Live)" stay different.
+func FoldTitle(s string) string { return foldText(s) }
+
 func foldText(s string) string {
 	s = ligatures.Replace(strings.ToLower(s))
 	var b strings.Builder

@@ -177,3 +177,37 @@ func (s *Store) MatchedLinks(ctx context.Context, entityType string, idList []st
 	}
 	return out, nil
 }
+
+// Aliased returns which of the IDs are aliases (old ID → the ID it lives at now).
+func (s *Store) Aliased(ctx context.Context, entityType string, idList []string) (map[string]string, error) {
+	out := map[string]string{}
+	for len(idList) > 0 {
+		n := min(len(idList), 400)
+		chunk := idList[:n]
+		idList = idList[n:]
+		args := []any{entityType}
+		ph := make([]string, len(chunk))
+		for i, id := range chunk {
+			args = append(args, id)
+			ph[i] = "?"
+		}
+		rows, err := s.q.QueryContext(ctx, `SELECT old_id, new_id FROM id_aliases WHERE entity_type = ? AND old_id IN (`+
+			strings.Join(ph, ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var o, n string
+			if err := rows.Scan(&o, &n); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[o] = n
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

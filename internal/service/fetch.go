@@ -247,6 +247,11 @@ func (s *Service) IngestArtist(ctx context.Context, provider, pid string, a *mod
 			if !structural {
 				break // a matched provider's albums are linked to the origin's albums by matchAlbums
 			}
+			if to, err := st.ResolveAlias(ctx, store.Album, al.ID); err != nil {
+				return err
+			} else if to != "" {
+				continue // merged into another album (a duplicate): don't bring it back
+			}
 			if err := st.EnsureEntity(ctx, store.Album, al.ID, provider, a.ID); err != nil {
 				return err
 			}
@@ -265,7 +270,7 @@ func (s *Service) IngestArtist(ctx context.Context, provider, pid string, a *mod
 	if !structural {
 		return s.matchAlbums(ctx, a.ID, provider, a)
 	}
-	return nil
+	return s.mergeDuplicateAlbums(ctx, provider, a.Albums)
 }
 
 // ownsStructure reports whether provider's data defines the entity (it's new, or comes from that provider). Manual

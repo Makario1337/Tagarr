@@ -96,8 +96,26 @@ func (s *Service) Discography(ctx context.Context, artistID string, merged *mode
 		}
 		extra = append(extra, merge.Summary(&al))
 	}
-	albumIDs := make([]string, 0, len(merged.Albums)+len(extra))
-	for _, al := range merged.Albums {
+	// Albums merged into another one (duplicates) are served as that one.
+	listed := make([]string, len(merged.Albums))
+	for i, al := range merged.Albums {
+		listed[i] = al.ID
+	}
+	aliased, err := s.Store.Aliased(ctx, store.Album, listed)
+	if err != nil {
+		return nil, err
+	}
+	base := merged.Albums
+	if len(aliased) > 0 {
+		base = make([]model.AlbumSummary, 0, len(merged.Albums))
+		for _, al := range merged.Albums {
+			if aliased[al.ID] == "" {
+				base = append(base, al)
+			}
+		}
+	}
+	albumIDs := make([]string, 0, len(base)+len(extra))
+	for _, al := range base {
 		albumIDs = append(albumIDs, al.ID)
 	}
 	for _, al := range extra {
@@ -107,7 +125,7 @@ func (s *Service) Discography(ctx context.Context, artistID string, merged *mode
 	if err != nil {
 		return nil, err
 	}
-	return merge.ApplyDiscography(merged.Albums, extra, ov, albumOv), nil
+	return merge.ApplyDiscography(base, extra, ov, albumOv), nil
 }
 
 func (s *Service) renderArtist(ctx context.Context, id string) ([]byte, error) {
