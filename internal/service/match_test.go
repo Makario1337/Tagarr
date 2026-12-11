@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -83,7 +84,7 @@ func deezerFake() *fakeProv {
 	}, search: []model.ArtistSearchResult{{Artist: a}}}
 }
 
-func newMatchSvc(t *testing.T) (*Service, *fakeMB, *fakeProv, *recQueue) {
+func newMatchSvc(t *testing.T) (*Service, *fakeProv, *fakeProv, *recQueue) {
 	t.Helper()
 	ctx := context.Background()
 	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
@@ -100,7 +101,8 @@ func newMatchSvc(t *testing.T) (*Service, *fakeMB, *fakeProv, *recQueue) {
 	a.Albums[0].Refs = map[string][]string{ids.SourceDeezer: {"302127"}}
 	mb.artists[artistMBID] = a
 	dz := deezerFake()
-	reg := providers.NewRegistry(providers.Entry{Provider: mb, Enabled: true, Priority: 0},
+	mbp := &fakeProv{name: ids.SourceMusicBrainz, fakeMB: mb}
+	reg := providers.NewRegistry(providers.Entry{Provider: mbp, Enabled: true, Priority: 0},
 		providers.Entry{Provider: dz, Enabled: true, Priority: 1})
 	svc, err := New(st, reg, slog.New(slog.NewTextHandler(io.Discard, nil)), DefaultConfig())
 	if err != nil {
@@ -108,7 +110,7 @@ func newMatchSvc(t *testing.T) (*Service, *fakeMB, *fakeProv, *recQueue) {
 	}
 	q := &recQueue{}
 	svc.Queue = q
-	return svc, mb, dz, q
+	return svc, mbp, dz, q
 }
 
 type servedIDs struct {
@@ -234,9 +236,22 @@ func TestMatchAbsorbsSearchStubAndUnmatchRemembers(t *testing.T) {
 		t.Errorf("search %+v", res)
 	}
 
-	// The user unlinks: the Deezer data goes, and matching doesn't pick it again.
+	// The user unlinks: the Deezer data goes (the albums' too), and matching doesn't pick it again.
+	if err := svc.Refresh(ctx, store.Album, albumMBID, ids.SourceDeezer); err != nil {
+		t.Fatal(err)
+	}
+	// Dummy was never fetched from MusicBrainz: Deezer's data alone must not decide what Lidarr sees.
+	if al := albumRes(t, svc, albumMBID); al.Title != "Dummy" || len(al.Images) == 0 {
+		t.Fatalf("album served as %q with %d images", al.Title, len(al.Images))
+	}
 	if err := svc.Unmatch(ctx, store.Artist, artistMBID, ids.SourceDeezer); err != nil {
 		t.Fatal(err)
+	}
+	if l, _ := svc.Store.Links(ctx, store.Album, albumMBID); l[ids.SourceDeezer] != "" {
+		t.Error("album still linked to Deezer after unlinking the artist")
+	}
+	if al := albumRes(t, svc, albumMBID); len(al.Images) != 0 {
+		t.Errorf("Deezer cover left after unlinking: %+v", al.Images)
 	}
 	if ar := artistRes(t, svc, artistMBID); ar.Overview == nil || *ar.Overview != "Upstream overview." {
 		t.Errorf("overview after unlink %v", ar.Overview)
@@ -308,4 +323,49 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestSearchShowsOneArtistWhateverTheOrder(t *testing.T) {
+	ctx := context.Background()
+	svc, mbp, _, _ := newMatchSvc(t)
+	mbp.search = []model.ArtistSearchResult{{Artist: mbp.artists[artistMBID]}}
+	all := svc.Registry.All()
+	all[0].Priority, all[1].Priority = 1, 0 // Deezer first (for covers)
+	svc.Registry.Set(all)
+	res, err := svc.SearchArtists(ctx, "portishead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].ID != artistMBID {
+		t.Errorf("search %+v", res)
+	}
+	if e, _ := svc.Store.GetEntity(ctx, store.Artist, dzArtist); e != nil {
+		t.Error("a Deezer stub was created for a MusicBrainz hit")
+	}
+}
+
+func TestProviderOriginArtistIsNeverMatchedToMusicBrainz(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, q := newMatchSvc(t)
+	if _, err := svc.SearchArtists(ctx, "portishead"); err != nil { // MusicBrainz finds nothing: the Deezer hit stays
+		t.Fatal(err)
+	}
+	artistRes(t, svc, dzArtist) // Lidarr adds the Deezer artist
+	due, err := svc.DueMatches(ctx, dzArtist, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range due {
+		if p == ids.SourceMusicBrainz {
+			t.Errorf("MusicBrainz is due for a Deezer artist: %v", due)
+		}
+	}
+	for _, j := range q.jobs {
+		if strings.Contains(j, ids.SourceMusicBrainz) {
+			t.Errorf("queued %s", j)
+		}
+	}
+	if err := svc.absorbStub(ctx, store.Artist, artistMBID, dzArtist, ids.SourceMusicBrainz); err == nil {
+		t.Error("an MBID entity was absorbed")
+	}
 }

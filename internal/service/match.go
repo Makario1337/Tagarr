@@ -45,9 +45,12 @@ func methodRank(m string) int {
 	return 1
 }
 
-// matchable reports whether an entity can be matched to provider: it comes from another (non-manual) provider.
+// matchable reports whether an entity can be matched to provider: it comes from another (non-manual) provider, and
+// the provider isn't MusicBrainz (whose IDs are served IDs: an entity from elsewhere moves to an MBID only by being
+// linked explicitly, never by matching).
 func matchable(ent *store.Entity, provider string) bool {
-	return ent != nil && ent.Origin != "" && ent.Origin != ids.SourceManual && ent.Origin != provider
+	return ent != nil && ent.Origin != "" && ent.Origin != ids.SourceManual && ent.Origin != provider &&
+		provider != ids.SourceMusicBrainz
 }
 
 // DueMatches lists the enabled providers an artist should be matched to now: not its origin, not linked yet, and
@@ -170,6 +173,9 @@ func (s *Service) linkTo(ctx context.Context, t, id, provider, pid, method strin
 // absorbStub removes an entity a provider created that turned out to be the same as target (e.g. a Deezer artist
 // from a search that is a MusicBrainz artist): requests for it are redirected to target from now on.
 func (s *Service) absorbStub(ctx context.Context, t, stubID, targetID, provider string) error {
+	if !ids.IsGenerated(stubID) {
+		return fmt.Errorf("%w: %s %s is not a provider stub", ErrLinkConflict, t, stubID)
+	}
 	s.Log.Info("merging a provider entity into its match", "type", t, "id", stubID, "into", targetID, "provider", provider)
 	if t == store.Artist {
 		albums, err := s.Store.AlbumsOfArtist(ctx, stubID)
@@ -275,7 +281,12 @@ func (s *Service) findArtist(ctx context.Context, p providers.Provider, ent *sto
 	// MusicBrainz links to the artist's page on the provider.
 	if ent.Origin == ids.SourceMusicBrainz {
 		if provider == ids.SourceLastFM && !rejected[ent.ID] {
-			return ent.ID, match.MethodMusicBrainz, 1, "", nil // Last.fm looks artists up by MBID
+			// Last.fm looks artists up by MBID, but doesn't know every one: check, else fall back to the name.
+			if _, err := p.GetArtist(ctx, ent.ID, providers.FetchOptions{}); err == nil {
+				return ent.ID, match.MethodMusicBrainz, 1, "", nil
+			} else if !errors.Is(err, httpx.ErrNotFound) {
+				return "", "", 0, "", err
+			}
 		}
 		if v := origin.ProviderIDs[provider]; v != "" && !rejected[v] {
 			return v, match.MethodMusicBrainz, 1, "", nil
@@ -597,6 +608,36 @@ func (s *Service) Unmatch(ctx context.Context, t, id, provider string) error {
 		return err
 	}
 	_ = s.Store.SetMatchAttempt(ctx, t, id, provider, "unlinked by you")
+	if t == store.Artist {
+		// The albums were matched through this artist: drop their links too (all but the ones the user set).
+		albums, err := s.Store.AlbumsOfArtist(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, aid := range albums {
+			al, err := s.Store.LinkDetails(ctx, store.Album, aid)
+			if err != nil {
+				return err
+			}
+			for _, l := range al {
+				if l.Provider != provider || l.Method == "" || l.Method == match.MethodManual {
+					continue
+				}
+				if err := s.Store.Unlink(ctx, store.Album, aid, provider); err != nil {
+					return err
+				}
+				if err := s.Store.DeleteSourceRecord(ctx, store.Album, aid, provider); err != nil {
+					return err
+				}
+				if _, err := s.render(ctx, store.Album, aid); err != nil {
+					if !errors.Is(err, ErrUnavailable) {
+						return err
+					}
+					_ = s.Store.DeleteRendered(ctx, store.Album, aid) // nothing left to serve it from: fetch it anew
+				}
+			}
+		}
+	}
 	if _, err := s.render(ctx, t, id); err != nil && !errors.Is(err, ErrUnavailable) {
 		return err
 	}

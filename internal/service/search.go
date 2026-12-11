@@ -121,7 +121,7 @@ func (s *Service) SearchArtists(ctx context.Context, query string) ([]lidarr.Art
 		}
 	}
 	var errs []error
-	for _, p := range s.Registry.Enabled() {
+	for _, p := range s.searchOrder() {
 		hits, err := s.cachedArtistSearch(ctx, p, q)
 		if err != nil {
 			if !errors.Is(err, providers.ErrUnsupported) {
@@ -223,7 +223,7 @@ func (s *Service) SearchAlbums(ctx context.Context, query, artist string, maxFet
 	var errs []error
 	fetched := 0
 	deadline := time.Now().Add(s.Config().OnDemandBudget / 2)
-	for _, p := range s.Registry.Enabled() {
+	for _, p := range s.searchOrder() {
 		hits, err := s.cachedAlbumSearch(ctx, p, q, a)
 		if err != nil {
 			if !errors.Is(err, providers.ErrUnsupported) {
@@ -266,6 +266,20 @@ func (s *Service) SearchAlbums(ctx context.Context, query, artist string, maxFet
 		return nil, errors.Join(errs...)
 	}
 	return out, nil
+}
+
+// searchOrder is the order providers are searched in: MusicBrainz first whatever the field priority (which only
+// decides descriptive fields now), so a lower provider's copy of a MusicBrainz hit is recognized and dropped.
+func (s *Service) searchOrder() []providers.Provider {
+	var mb, rest []providers.Provider
+	for _, p := range s.Registry.Enabled() {
+		if p.Name() == ids.SourceMusicBrainz {
+			mb = append(mb, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	return append(mb, rest...)
 }
 
 func albumKey(artist, title string) string {

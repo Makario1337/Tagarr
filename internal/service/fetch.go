@@ -99,8 +99,9 @@ func (s *Service) fetchOnDemand(ctx context.Context, t, id string) ([]byte, erro
 		return s.render(ctx, t, id)
 	}
 	if ent != nil {
-		// Known (e.g. listed in a discography) and has cached data: render it.
-		if recs, _ := s.Store.SourceRecords(ctx, t, id); len(recs) > 0 {
+		// Known (e.g. listed in a discography) and has its origin's data: render it. (A matched provider's data
+		// alone isn't enough: the structure comes from the origin.)
+		if recs, _ := s.Store.SourceRecords(ctx, t, id); len(recs) > 0 && (ent.Origin == "" || hasProvider(recs, ent.Origin)) {
 			return s.render(ctx, t, id)
 		}
 	}
@@ -354,7 +355,8 @@ func (s *Service) Refresh(ctx context.Context, t, id, provider string) error {
 		refreshed++
 	}
 	if refreshed > 0 {
-		if _, err := s.render(ctx, t, id); err != nil {
+		// Unavailable: only a matched provider's data is stored yet; it's served once the origin's arrives.
+		if _, err := s.render(ctx, t, id); err != nil && !errors.Is(err, ErrUnavailable) {
 			errs = append(errs, err)
 		}
 		_ = s.Store.MarkRefreshed(ctx, t, id, time.Now().Add(s.Config().RefreshInterval))
@@ -459,6 +461,18 @@ func (s *Service) render(ctx context.Context, t, id string) ([]byte, error) {
 	// save a body built from overrides read before the edit committed.
 	unlock := s.renderLocks.lock(t + ":" + id)
 	defer unlock()
+	if ent, err := s.Store.GetEntity(ctx, t, id); err != nil {
+		return nil, err
+	} else if ent != nil && ent.Origin != "" && ent.Origin != ids.SourceManual {
+		recs, err := s.Store.SourceRecords(ctx, t, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(recs) > 0 && !hasProvider(recs, ent.Origin) {
+			// Only a matched provider's data so far: rendering it would serve that provider's structure.
+			return nil, fmt.Errorf("%w: no data from %s for %s %s yet", ErrUnavailable, ent.Origin, t, id)
+		}
+	}
 	switch t {
 	case store.Artist:
 		return s.renderArtist(ctx, id)
