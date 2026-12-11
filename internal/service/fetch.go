@@ -68,6 +68,12 @@ func (s *Service) resolveSource(ctx context.Context, t, id string) (provider, pi
 	if err != nil {
 		return "", "", err
 	}
+	// The origin provider owns the entity's structure: fetch from it first, never from a provider matched later.
+	if o := s.origin(ctx, t, id); o != "" {
+		if p, ok := links[o]; ok && s.Registry.IsEnabled(o) {
+			return o, p, nil
+		}
+	}
 	for _, name := range s.Registry.Order() {
 		if p, ok := links[name]; ok && s.Registry.IsEnabled(name) {
 			return name, p, nil

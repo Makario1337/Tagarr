@@ -25,6 +25,14 @@ func toMergeRecords[T any](in []providerRecord[T]) []merge.Record[T] {
 	return out
 }
 
+// origin returns the provider that owns an entity's identity ("" if unknown).
+func (s *Service) origin(ctx context.Context, t, id string) string {
+	if e, _ := s.Store.GetEntity(ctx, t, id); e != nil {
+		return e.Origin
+	}
+	return ""
+}
+
 // MergedArtist returns the effective artist (before discography filters) and per-field provenance.
 func (s *Service) MergedArtist(ctx context.Context, id string) (model.Artist, merge.Provenance, error) {
 	recs, err := s.Store.SourceRecords(ctx, store.Artist, id)
@@ -39,7 +47,7 @@ func (s *Service) MergedArtist(ctx context.Context, id string) (model.Artist, me
 	if err != nil {
 		return model.Artist{}, nil, err
 	}
-	a, prov := merge.Artist(id, toMergeRecords(dec), ov)
+	a, prov := merge.Artist(id, toMergeRecords(dec), ov, s.origin(ctx, store.Artist, id))
 	return a, prov, nil
 }
 
@@ -57,7 +65,7 @@ func (s *Service) MergedAlbum(ctx context.Context, id string) (model.Album, merg
 	if err != nil {
 		return model.Album{}, nil, err
 	}
-	al, prov := merge.Album(id, toMergeRecords(dec), ov)
+	al, prov := merge.Album(id, toMergeRecords(dec), ov, s.origin(ctx, store.Album, id))
 	if al.ArtistID == "" || len(dec) == 0 {
 		if ent, _ := s.Store.GetEntity(ctx, store.Album, id); ent != nil && ent.ArtistID != "" {
 			al.ArtistID = ent.ArtistID

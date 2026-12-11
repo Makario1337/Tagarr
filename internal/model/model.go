@@ -58,6 +58,11 @@ type AlbumSummary struct {
 	ReleaseStatuses []string `json:"releaseStatuses,omitempty"`
 	ReleaseDate     string   `json:"releaseDate,omitempty"` // YYYY-MM-DD or ""
 	Rating          *Rating  `json:"rating,omitempty"`
+	// TrackCount of the provider's album (0 = unknown); used for matching across providers.
+	TrackCount int `json:"trackCount,omitempty"`
+	// Refs are IDs of this album on other providers that the provider itself links (MusicBrainz url-rels), by
+	// key: "discogs-master", "discogs-release", "deezer", "spotify". Several per key are common (one per edition).
+	Refs map[string][]string `json:"refs,omitempty"`
 }
 
 // ArtistRef is an artist referenced by an album or track (album artist, track artists).
@@ -87,6 +92,8 @@ type Album struct {
 	Releases       []Release   `json:"releases,omitempty"`
 	// ProviderIDs: links to the same album on other providers.
 	ProviderIDs map[string]string `json:"providerIds,omitempty"`
+	// Refs: as AlbumSummary.Refs.
+	Refs map[string][]string `json:"refs,omitempty"`
 }
 
 type Release struct {

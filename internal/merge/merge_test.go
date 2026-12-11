@@ -57,7 +57,7 @@ func recs(as ...model.Artist) []Record[model.Artist] {
 }
 
 func TestArtistProviderPriority(t *testing.T) {
-	a, prov := Artist("a1", recs(mbArtist, deezerArtist), nil)
+	a, prov := Artist("a1", recs(mbArtist, deezerArtist), nil, "musicbrainz")
 	if a.Name != "Portishead" || prov[FName] != "musicbrainz" {
 		t.Errorf("name %q from %q", a.Name, prov[FName])
 	}
@@ -80,21 +80,29 @@ func TestArtistProviderPriority(t *testing.T) {
 	if a.ProviderIDs["discogs"] != "1" || a.ProviderIDs["deezer"] != "27" {
 		t.Errorf("provider IDs %v", a.ProviderIDs)
 	}
-	// Reversed priority flips the winners.
-	b, prov := Artist("a1", []Record[model.Artist]{{"deezer", deezerArtist}, {"musicbrainz", mbArtist}}, nil)
-	if b.Name != "PORTISHEAD (deezer)" || prov[FName] != "deezer" || b.Albums[0].ID != "dz1" || b.Type != "Group" || prov[FType] != "musicbrainz" {
-		t.Errorf("reversed: %q %q %v %q", b.Name, prov[FName], b.Albums, b.Type)
+	// Reversed priority flips the descriptive winners, but name and discography stay with the origin provider.
+	b, prov := Artist("a1", []Record[model.Artist]{{"deezer", deezerArtist}, {"musicbrainz", mbArtist}}, nil, "musicbrainz")
+	if b.Name != mbArtist.Name || prov[FName] != "musicbrainz" || b.Albums[0].ID == "dz1" || prov["albums"] != "musicbrainz" {
+		t.Errorf("reversed: %q %q %v", b.Name, prov[FName], b.Albums)
+	}
+	if b.Type != "Group" || prov[FType] != "musicbrainz" {
+		t.Errorf("reversed type: %q %q", b.Type, prov[FType])
+	}
+	// Without an origin record (a manual entity), the highest priority record defines everything.
+	c, prov := Artist("a1", []Record[model.Artist]{{"deezer", deezerArtist}, {"musicbrainz", mbArtist}}, nil, "manual")
+	if c.Name != "PORTISHEAD (deezer)" || prov[FName] != "deezer" || c.Albums[0].ID != "dz1" {
+		t.Errorf("no origin record: %q %q %v", c.Name, prov[FName], c.Albums)
 	}
 }
 
 func TestWhitespaceIsEmpty(t *testing.T) {
 	x := mbArtist
 	x.Overview = "   "
-	a, prov := Artist("a1", recs(x, deezerArtist), nil)
+	a, prov := Artist("a1", recs(x, deezerArtist), nil, "musicbrainz")
 	if a.Overview != "Bristol band." || prov[FOverview] != "deezer" {
 		t.Errorf("whitespace overview not skipped: %q %q", a.Overview, prov[FOverview])
 	}
-	none, prov := Artist("a1", nil, nil)
+	none, prov := Artist("a1", nil, nil, "musicbrainz")
 	if none.Name != "" || prov[FName] != SourceNone || none.Albums != nil {
 		t.Errorf("no records: %+v %v", none, prov)
 	}
@@ -102,7 +110,7 @@ func TestWhitespaceIsEmpty(t *testing.T) {
 
 func TestArtistOverridesWin(t *testing.T) {
 	o := ov(FName, "Portishead!", FOverview, "Mine.", FGenres, []string{"a", "b"}, FStatus, "ended", FLinks, []model.Link{{Type: "home", URL: "https://x"}})
-	a, prov := Artist("a1", recs(mbArtist, deezerArtist), o)
+	a, prov := Artist("a1", recs(mbArtist, deezerArtist), o, "musicbrainz")
 	if a.Name != "Portishead!" || prov[FName] != SourceOverride {
 		t.Errorf("name %q %q", a.Name, prov[FName])
 	}
@@ -114,24 +122,24 @@ func TestArtistOverridesWin(t *testing.T) {
 		t.Errorf("overrides not applied: %+v", a)
 	}
 	// An explicit sort name override is kept.
-	a, prov = Artist("a1", recs(mbArtist), ov(FName, "The Portishead", FSortName, "Portishead, The"))
+	a, prov = Artist("a1", recs(mbArtist), ov(FName, "The Portishead", FSortName, "Portishead, The"), "musicbrainz")
 	if a.SortName != "Portishead, The" || prov[FSortName] != SourceOverride {
 		t.Errorf("sortName override: %q", a.SortName)
 	}
 	// An override of an empty value is a real value (clears the upstream one).
-	a, _ = Artist("a1", recs(mbArtist), ov(FDisambiguation, ""))
+	a, _ = Artist("a1", recs(mbArtist), ov(FDisambiguation, ""), "musicbrainz")
 	if a.Disambiguation != "" {
 		t.Errorf("empty override ignored: %q", a.Disambiguation)
 	}
 	// Manual artists: overrides only, no records.
-	a, prov = Artist("m1", nil, ov(FName, "My Band", FType, "Group"))
+	a, prov = Artist("m1", nil, ov(FName, "My Band", FType, "Group"), "musicbrainz")
 	if a.Name != "My Band" || a.SortName != "My Band" || a.Type != "Group" || prov[FName] != SourceOverride {
 		t.Errorf("manual: %+v %v", a, prov)
 	}
 }
 
 func TestImages(t *testing.T) {
-	a, prov := Artist("a1", recs(mbArtist, deezerArtist), nil)
+	a, prov := Artist("a1", recs(mbArtist, deezerArtist), nil, "musicbrainz")
 	byType := map[string]model.Image{}
 	for _, im := range a.Images {
 		byType[strings.ToLower(im.Type)] = im
@@ -145,12 +153,12 @@ func TestImages(t *testing.T) {
 		t.Errorf("images provenance %q", prov[FImages])
 	}
 	// An override replaces the whole list and is marked manual.
-	a, prov = Artist("a1", recs(mbArtist, deezerArtist), ov(FImages, []model.Image{{Type: "banner", URL: "https://me/b.png"}}))
+	a, prov = Artist("a1", recs(mbArtist, deezerArtist), ov(FImages, []model.Image{{Type: "banner", URL: "https://me/b.png"}}), "musicbrainz")
 	if len(a.Images) != 1 || a.Images[0].Source != "manual" || prov[FImages] != SourceOverride {
 		t.Errorf("image override %+v", a.Images)
 	}
 	// An empty override list removes all images.
-	a, _ = Artist("a1", recs(mbArtist), ov(FImages, []model.Image{}))
+	a, _ = Artist("a1", recs(mbArtist), ov(FImages, []model.Image{}), "musicbrainz")
 	if len(a.Images) != 0 {
 		t.Errorf("empty image override: %+v", a.Images)
 	}
@@ -228,7 +236,7 @@ func TestAlbum(t *testing.T) {
 		Images:   []model.Image{{Type: "cover", URL: "https://dz/c.jpg"}}}
 	r := []Record[model.Album]{{"musicbrainz", mb}, {"deezer", dz}}
 
-	a, prov := Album("al1", r, nil)
+	a, prov := Album("al1", r, nil, "musicbrainz")
 	if a.Title != "Dummy" || a.Overview != "Debut." || prov[FOverview] != "deezer" {
 		t.Errorf("album fields: %+v", a)
 	}
@@ -236,19 +244,27 @@ func TestAlbum(t *testing.T) {
 	if len(a.SecondaryTypes) != 0 || prov[FSecondaryTypes] != "musicbrainz" {
 		t.Errorf("secondary types %v from %q", a.SecondaryTypes, prov[FSecondaryTypes])
 	}
-	// Track list from one provider; artists are the union.
+	// Track list and artists from the origin provider only (other providers' IDs would re-key Lidarr's tracks).
 	if len(a.Releases) != 1 || a.Releases[0].ID != "r1" || prov[FReleases] != "musicbrainz" {
 		t.Errorf("releases %+v", a.Releases)
 	}
-	if len(a.Artists) != 2 || a.ArtistID != "a1" {
+	if len(a.Artists) != 1 || a.ArtistID != "a1" {
 		t.Errorf("artists %+v", a.Artists)
+	}
+	// A secondary provider ranked first still can't retitle the album or replace its tracks.
+	b, prov := Album("al1", []Record[model.Album]{{"deezer", dz}, {"musicbrainz", mb}}, nil, "musicbrainz")
+	if b.Title != "Dummy" || b.Releases[0].ID != "r1" || len(b.SecondaryTypes) != 0 || b.ReleaseDate != "1994-08-22" {
+		t.Errorf("deezer first: %+v", b)
+	}
+	if b.Overview != "Debut." || prov[FTitle] != "musicbrainz" {
+		t.Errorf("deezer first descriptive: %q %v", b.Overview, prov)
 	}
 	if len(a.Images) != 1 || a.Images[0].Source != "deezer" {
 		t.Errorf("images %+v", a.Images)
 	}
 
 	edited := []model.Release{{ID: "r1", Title: "Dummy", Status: "Official", Tracks: []model.Track{{ID: "t1", Title: "Mysterons (edit)"}}}}
-	a, prov = Album("al1", r, ov(FTitle, "Dummy!", FReleases, edited, FSecondaryTypes, []string{"Compilation"}, FReleaseDate, "1994-08-23"))
+	a, prov = Album("al1", r, ov(FTitle, "Dummy!", FReleases, edited, FSecondaryTypes, []string{"Compilation"}, FReleaseDate, "1994-08-23"), "musicbrainz")
 	if a.Title != "Dummy!" || a.Releases[0].Tracks[0].Title != "Mysterons (edit)" || prov[FReleases] != SourceOverride ||
 		!reflect.DeepEqual(a.SecondaryTypes, []string{"Compilation"}) || a.ReleaseDate != "1994-08-23" {
 		t.Errorf("album overrides: %+v %v", a, prov)

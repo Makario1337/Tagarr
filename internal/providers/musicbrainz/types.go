@@ -85,6 +85,7 @@ type mbRelease struct {
 	Media           []mbMedium       `json:"media"`
 	ArtistCredit    []mbArtistCredit `json:"artist-credit"`
 	ReleaseGroup    *mbReleaseGroup  `json:"release-group"`
+	Relations       []mbRelation     `json:"relations"`
 	CoverArtArchive struct {
 		Artwork bool `json:"artwork"`
 		Front   bool `json:"front"`

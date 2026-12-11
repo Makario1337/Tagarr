@@ -24,10 +24,10 @@ const DefaultBaseURL = "https://musicbrainz.org/ws/2"
 
 const (
 	incArtist       = "aliases+genres+tags+ratings+url-rels"
-	incRGBrowse     = "artist-credits+ratings"
-	incRelStatus    = "release-groups"
+	incRGBrowse     = "artist-credits+ratings+url-rels"
+	incRelStatus    = "release-groups+url-rels"
 	incRG           = "artist-credits+genres+tags+ratings+url-rels+aliases"
-	incReleaseBrows = "recordings+media+artist-credits+labels"
+	incReleaseBrows = "recordings+media+artist-credits+labels+url-rels"
 )
 
 // Provider talks to a MusicBrainz ws/2 endpoint.
@@ -110,6 +110,7 @@ func (p *Provider) GetArtist(ctx context.Context, mbid string, opt providers.Fet
 		complete = false
 	}
 	statuses := CollectStatuses(releases)
+	refs := CollectRefs(releases)
 
 	// Release groups whose releases aren't credited to this artist: look their statuses up directly (bounded).
 	lookups := 0
@@ -137,6 +138,9 @@ func (p *Provider) GetArtist(ctx context.Context, mbid string, opt providers.Fet
 	}
 
 	artist.Albums = MapDiscography(id, rgs, statuses, p.Log)
+	for i := range artist.Albums {
+		artist.Albums[i].Refs = MergeRefs(artist.Albums[i].Refs, refs[artist.Albums[i].ID])
+	}
 	artist.AlbumsComplete = complete
 	return artist, nil
 }
@@ -280,6 +284,61 @@ func CollectStatuses(releases []mbRelease) map[string][]string {
 	return out
 }
 
+// AlbumRefs extracts IDs of the same album on other providers from url-rels (release group or release).
+func AlbumRefs(rels []mbRelation) map[string][]string {
+	var out map[string][]string
+	add := func(k, v string) {
+		if out == nil {
+			out = map[string][]string{}
+		}
+		out[k] = providers.AppendUnique(out[k], v)
+	}
+	for _, r := range rels {
+		if r.URL == nil {
+			continue
+		}
+		u := r.URL.Resource
+		if m := reDiscogs.FindStringSubmatch(u); m != nil && m[1] != "artist" {
+			add("discogs-"+m[1], m[2])
+		}
+		if m := reDeezer.FindStringSubmatch(u); m != nil && m[1] == "album" {
+			add(ids.SourceDeezer, m[2])
+		}
+		if m := reSpotify.FindStringSubmatch(u); m != nil && m[1] == "album" {
+			add(ids.SourceSpotify, m[2])
+		}
+	}
+	return out
+}
+
+// CollectRefs maps release-group (served) ID → provider IDs linked from its releases.
+func CollectRefs(releases []mbRelease) map[string]map[string][]string {
+	out := map[string]map[string][]string{}
+	for _, r := range releases {
+		if r.ReleaseGroup == nil {
+			continue
+		}
+		if refs := AlbumRefs(r.Relations); refs != nil {
+			id := strings.ToLower(r.ReleaseGroup.ID)
+			out[id] = MergeRefs(out[id], refs)
+		}
+	}
+	return out
+}
+
+// MergeRefs adds b's IDs to a.
+func MergeRefs(a, b map[string][]string) map[string][]string {
+	for k, l := range b {
+		if a == nil {
+			a = map[string][]string{}
+		}
+		for _, v := range l {
+			a[k] = providers.AppendUnique(a[k], v)
+		}
+	}
+	return a
+}
+
 // MapDiscography builds the artist's album list like the official server: release groups whose artist credit
 // has this artist at position 0, with their release statuses.
 func MapDiscography(artistID string, rgs []mbReleaseGroup, statuses map[string][]string, log *slog.Logger) []model.AlbumSummary {
@@ -307,6 +366,7 @@ func MapDiscography(artistID string, rgs []mbReleaseGroup, statuses map[string][
 			SecondaryTypes:  sortedCopy(rg.SecondaryTypes),
 			ReleaseStatuses: st,
 			ReleaseDate:     providers.FullDate(rg.FirstReleaseDate),
+			Refs:            AlbumRefs(rg.Relations),
 		})
 	}
 	return out
@@ -371,6 +431,10 @@ func MapAlbum(rg mbReleaseGroup, releases []mbRelease, log *slog.Logger) (*model
 		ArtistID:       artistID,
 	}
 	a.Links, a.ProviderIDs = mapRelations(rg.Relations, "album")
+	a.Refs = AlbumRefs(rg.Relations)
+	for _, r := range releases {
+		a.Refs = MergeRefs(a.Refs, AlbumRefs(r.Relations))
+	}
 	for _, al := range rg.Aliases {
 		if al.Type == nil || *al.Type == "Release group name" {
 			a.Aliases = providers.AppendUnique(a.Aliases, al.Name)

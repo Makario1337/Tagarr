@@ -6,9 +6,12 @@
 //   - list fields (genres, aliases, links): override, else the first provider with a non-empty list (no union, so
 //     the result is predictable and comes from one source);
 //   - images: override (whole list), else per image type the first provider that has that type;
-//   - discography and track lists come from one provider (the highest-priority one that has them), because IDs of
-//     different providers' albums/tracks can't be matched reliably; the user can then hide albums, exclude types,
-//     add manual albums, or override a whole track list.
+//   - structure and identity come only from the entity's origin provider (the one whose ID it has, usually
+//     MusicBrainz): artist name, sort name and discography; album title, type, secondary types, release date,
+//     artists, releases and tracks. Other providers (matched to the entity) only add descriptive fields: overview,
+//     disambiguation, aliases, genres, images, links, rating. A wrong cross-provider match can therefore never
+//     rename, retitle or re-key anything Lidarr has. The user can still hide albums, exclude types, add manual
+//     albums or override any field, track lists included.
 package merge
 
 import (
@@ -158,13 +161,26 @@ func pickImages[T any](ov Overrides, recs []Record[T], get func(*T) []model.Imag
 	return out
 }
 
-// Artist merges provider records (highest priority first) with overrides. Discography is taken from the first
-// record that has one; filters (hidden albums, excluded types) are applied by ApplyDiscography.
-func Artist(id string, recs []Record[model.Artist], ov Overrides) (model.Artist, Provenance) {
+// structural returns the records allowed to define structure: the origin provider's record, or every record if
+// there is no origin record (manual entities, or data stored before an origin was known).
+func structural[T any](recs []Record[T], origin string) []Record[T] {
+	for i := range recs {
+		if recs[i].Provider == origin {
+			return recs[i : i+1]
+		}
+	}
+	return recs
+}
+
+// Artist merges provider records (highest priority first) with overrides. Name, sort name and discography come
+// from the origin provider's record (see the package comment); filters (hidden albums, excluded types) are applied
+// by ApplyDiscography.
+func Artist(id string, recs []Record[model.Artist], ov Overrides, origin string) (model.Artist, Provenance) {
 	prov := Provenance{}
 	out := model.Artist{ID: id}
-	out.Name = pickString(FName, ov, recs, func(a *model.Artist) string { return a.Name }, prov)
-	out.SortName = pickString(FSortName, ov, recs, func(a *model.Artist) string { return a.SortName }, prov)
+	st := structural(recs, origin)
+	out.Name = pickString(FName, ov, st, func(a *model.Artist) string { return a.Name }, prov)
+	out.SortName = pickString(FSortName, ov, st, func(a *model.Artist) string { return a.SortName }, prov)
 	if prov[FSortName] == SourceNone || (prov[FName] == SourceOverride && prov[FSortName] != SourceOverride) {
 		// A renamed artist must not keep the upstream sort name.
 		out.SortName = out.Name
@@ -186,11 +202,11 @@ func Artist(id string, recs []Record[model.Artist], ov Overrides) (model.Artist,
 		}
 	}
 	prov["albums"] = SourceNone
-	for i := range recs {
-		if recs[i].Data.Albums != nil {
-			out.Albums = append([]model.AlbumSummary(nil), recs[i].Data.Albums...)
-			out.AlbumsComplete = recs[i].Data.AlbumsComplete
-			prov["albums"] = recs[i].Provider
+	for i := range st {
+		if st[i].Data.Albums != nil {
+			out.Albums = append([]model.AlbumSummary(nil), st[i].Data.Albums...)
+			out.AlbumsComplete = st[i].Data.AlbumsComplete
+			prov["albums"] = st[i].Provider
 			break
 		}
 	}
@@ -314,13 +330,16 @@ func ReleaseStatuses(rels []model.Release) []string {
 	return out
 }
 
-// Album merges provider records (highest priority first) with overrides.
-func Album(id string, recs []Record[model.Album], ov Overrides) (model.Album, Provenance) {
+// Album merges provider records (highest priority first) with overrides. Title, type, secondary types, release
+// date, artists and releases come from the origin provider's record (see the package comment).
+func Album(id string, recs []Record[model.Album], ov Overrides, origin string) (model.Album, Provenance) {
 	prov := Provenance{}
 	out := model.Album{ID: id}
+	all := recs
+	recs = structural(all, origin)
 	out.Title = pickString(FTitle, ov, recs, func(a *model.Album) string { return a.Title }, prov)
-	out.Disambiguation = pickString(FDisambiguation, ov, recs, func(a *model.Album) string { return a.Disambiguation }, prov)
-	out.Overview = pickString(FOverview, ov, recs, func(a *model.Album) string { return a.Overview }, prov)
+	out.Disambiguation = pickString(FDisambiguation, ov, all, func(a *model.Album) string { return a.Disambiguation }, prov)
+	out.Overview = pickString(FOverview, ov, all, func(a *model.Album) string { return a.Overview }, prov)
 	out.Type = pickString(FType, ov, recs, func(a *model.Album) string { return a.Type }, prov)
 	out.ReleaseDate = pickString(FReleaseDate, ov, recs, func(a *model.Album) string { return a.ReleaseDate }, prov)
 	// Secondary types come from the same record as the primary type: an empty list is a real value ("Studio")
@@ -337,13 +356,13 @@ func Album(id string, recs []Record[model.Album], ov Overrides) (model.Album, Pr
 			}
 		}
 	}
-	out.Aliases = pickList(FAliases, ov, recs, func(a *model.Album) []string { return a.Aliases }, prov)
-	out.Genres = pickList(FGenres, ov, recs, func(a *model.Album) []string { return a.Genres }, prov)
-	out.Links = pickList(FLinks, ov, recs, func(a *model.Album) []model.Link { return a.Links }, prov)
-	out.Images = pickImages(ov, recs, func(a *model.Album) []model.Image { return a.Images }, prov)
-	for i := range recs {
-		if recs[i].Data.Rating != nil {
-			out.Rating = recs[i].Data.Rating
+	out.Aliases = pickList(FAliases, ov, all, func(a *model.Album) []string { return a.Aliases }, prov)
+	out.Genres = pickList(FGenres, ov, all, func(a *model.Album) []string { return a.Genres }, prov)
+	out.Links = pickList(FLinks, ov, all, func(a *model.Album) []model.Link { return a.Links }, prov)
+	out.Images = pickImages(ov, all, func(a *model.Album) []model.Image { return a.Images }, prov)
+	for i := range all {
+		if all[i].Data.Rating != nil {
+			out.Rating = all[i].Data.Rating
 			break
 		}
 	}
@@ -378,8 +397,8 @@ func Album(id string, recs []Record[model.Album], ov Overrides) (model.Album, Pr
 		}
 	}
 	out.ProviderIDs = map[string]string{}
-	for i := len(recs) - 1; i >= 0; i-- {
-		for k, v := range recs[i].Data.ProviderIDs {
+	for i := len(all) - 1; i >= 0; i-- {
+		for k, v := range all[i].Data.ProviderIDs {
 			out.ProviderIDs[k] = v
 		}
 	}
