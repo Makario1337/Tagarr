@@ -46,8 +46,22 @@ func TestEditorFlows(t *testing.T) {
 	u.get("/artists")
 	resp, _ := u.post("/artists/import", url.Values{"id": {"https://musicbrainz.org/artist/" + portisheadID}})
 	expect(t, resp, http.StatusSeeOther, "/artists/"+portisheadID)
+	// A UI import isn't Lidarr asking: the artist must not count as in Lidarr's library (no scheduled refreshes).
+	if e, _ := s.store.GetEntity(ctx, store.Artist, portisheadID); e == nil || e.InLibrary {
+		t.Fatalf("imported artist marked in library: %+v", e)
+	}
 	resp, body := u.get("/artists/" + portisheadID)
 	expect(t, resp, http.StatusOK, "")
+	if strings.Contains(body, ">in Lidarr<") {
+		t.Fatal("in-Lidarr badge on an imported artist")
+	}
+	// Opening an album that was never fetched fetches it, still without marking it.
+	if _, err := s.svc.AlbumEditor(ctx, dummyID); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := s.store.GetEntity(ctx, store.Album, dummyID); e == nil || e.InLibrary {
+		t.Fatalf("album opened in the editor marked in library: %+v", e)
+	}
 	for _, want := range []string{"Portishead", "Dummy", `id="field-overview"`, "musicbrainz.org/artist/" + portisheadID} {
 		if !strings.Contains(body, want) {
 			t.Errorf("editor lacks %q", want)

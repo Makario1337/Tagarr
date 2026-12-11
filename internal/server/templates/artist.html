@@ -46,7 +46,9 @@
   <h2>Link to MusicBrainz</h2>
   <p class="muted">When this artist appears on MusicBrainz: link it. MusicBrainz data then fills every field you haven't edited, your edits and
   manual albums move along, and the current ID becomes an alias. On its next refresh, Lidarr is redirected to the MusicBrainz ID and re-keys
-  the artist in place (no re-adding, files stay).</p>
+  the artist in place (no re-adding, files stay); if Lidarr already has the MusicBrainz artist, it merges the two.</p>
+  <p class="muted">Your edits (name included) win over the MusicBrainz values and replace edits the MusicBrainz artist already has on the same
+  fields. Reset the fields you no longer need afterwards.</p>
   <form method="post" action="/artists/{{$ed.Entity.ID}}/link" class="inline">
     <input type="hidden" name="_csrf" value="{{.CSRF}}">
     <label>MusicBrainz artist ID or URL <input name="mbid" required size="44" placeholder="https://musicbrainz.org/artist/…"></label>

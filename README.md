@@ -93,14 +93,23 @@ scheduled refresh, which asks Tagarr what changed).
 When an artist you created by hand appears on MusicBrainz, open it and use *Link to MusicBrainz*. Tagarr then:
 
 1. fetches the MusicBrainz artist; its data fills every field you haven't edited (your edits are kept, and can be
-   reset to the MusicBrainz values one by one);
+   reset to the MusicBrainz values one by one). Your edits also replace edits the MusicBrainz artist already had on
+   the same fields, so after linking a duplicate you usually want to reset its name;
 2. moves your edits and manual albums to the MusicBrainz ID;
 3. keeps the manual ID as an alias: `artist/<manual-id>` answers `308` to the MBID, and the MBID's `oldids`
    lists the manual ID.
 
-**On the Lidarr side** nothing needs to be done. On its next refresh of that artist, Lidarr follows the redirect,
-sees its own ID in `oldids` and re-keys the existing artist to the MBID in place: no second artist, no re-adding,
-files and history stay. Manual albums keep their IDs. (Verified with Lidarr 3.1.)
+**On the Lidarr side** nothing needs to be done. On its next refresh of that artist, Lidarr follows the redirect and
+sees its own ID in `oldids`:
+
+- if Lidarr doesn't have the MusicBrainz artist yet, it re-keys the existing artist to the MBID in place: no second
+  artist, no re-adding, files and history stay;
+- if Lidarr already has the MusicBrainz artist too, it merges the manual one into it (Lidarr logs "Artist … was
+  replaced with …"); the manual albums end up under the MusicBrainz artist. Right after such a merge Lidarr logs one
+  `RescanFolders: Expected query to return 1 rows but returned 0` error: a rescan it had queued for the artist it
+  just removed. It is harmless and doesn't repeat.
+
+Manual albums keep their IDs. Both cases were verified with Lidarr 3.1.
 
 ### Deleting
 

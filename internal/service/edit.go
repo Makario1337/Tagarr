@@ -144,7 +144,7 @@ func (s *Service) AlbumEditor(ctx context.Context, id string) (*AlbumEdit, error
 		return nil, err
 	}
 	if len(recs) == 0 && e.Origin != ids.SourceManual {
-		if _, err := s.AlbumJSON(ctx, e.ID); err != nil {
+		if _, err := s.entityJSON(ctx, store.Album, e.ID, false); err != nil {
 			return nil, fmt.Errorf("fetching the album: %w", err)
 		}
 		if recs, err = s.Store.SourceRecords(ctx, store.Album, e.ID); err != nil {
@@ -636,7 +636,7 @@ func (s *Service) ImportArtist(ctx context.Context, mbid string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
-	_, err = s.ArtistJSON(ctx, id)
+	_, err = s.entityJSON(ctx, store.Artist, id, false)
 	var re *RedirectError
 	if errors.As(err, &re) {
 		return re.NewID, nil

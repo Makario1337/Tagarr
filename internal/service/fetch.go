@@ -21,15 +21,18 @@ const notFoundRetry = time.Hour
 // ArtistJSON returns the JSON Lidarr is served for artist/{id}. Stored entities are answered from the database;
 // only an unknown entity is fetched upstream (once).
 func (s *Service) ArtistJSON(ctx context.Context, rawID string) ([]byte, error) {
-	return s.entityJSON(ctx, store.Artist, rawID)
+	return s.entityJSON(ctx, store.Artist, rawID, true)
 }
 
 // AlbumJSON returns the JSON Lidarr is served for album/{id}.
 func (s *Service) AlbumJSON(ctx context.Context, rawID string) ([]byte, error) {
-	return s.entityJSON(ctx, store.Album, rawID)
+	return s.entityJSON(ctx, store.Album, rawID, true)
 }
 
-func (s *Service) entityJSON(ctx context.Context, t, rawID string) ([]byte, error) {
+// entityJSON answers from the database or fetches on demand. requestedByLidarr marks the entity as being in
+// Lidarr's library (only the metadata API does that: entities fetched from the web UI aren't refreshed on
+// schedule or reported by recent/* until Lidarr asks for them).
+func (s *Service) entityJSON(ctx context.Context, t, rawID string, requestedByLidarr bool) ([]byte, error) {
 	id, err := ids.Normalize(rawID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadRequest, err)
@@ -42,14 +45,18 @@ func (s *Service) entityJSON(ctx context.Context, t, rawID string) ([]byte, erro
 	if r, err := s.Store.GetRendered(ctx, t, id); err != nil {
 		return nil, err
 	} else if r != nil {
-		_ = s.Store.TouchRequested(ctx, t, id)
+		if requestedByLidarr {
+			_ = s.Store.TouchRequested(ctx, t, id)
+		}
 		return r.Body, nil
 	}
 	body, err := s.flight.do(t+":"+id, func() ([]byte, error) { return s.fetchOnDemand(ctx, t, id) })
 	if err != nil {
 		return nil, err
 	}
-	_ = s.Store.TouchRequested(ctx, t, id)
+	if requestedByLidarr {
+		_ = s.Store.TouchRequested(ctx, t, id)
+	}
 	return body, nil
 }
 
