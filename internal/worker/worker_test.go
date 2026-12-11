@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -126,6 +127,10 @@ func newEnv(t *testing.T) *env {
 func (e *env) addArtist(t *testing.T, id string, withDiscogs bool) {
 	t.Helper()
 	ctx := context.Background()
+	// These tests are about refreshes: keep matching (which a new artist queues) out of the way.
+	if err := e.st.SetMatchAttempt(ctx, store.Artist, id, discogs, "not under test"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.svc.ArtistJSON(ctx, id); err != nil { // as Lidarr would: fetches it and marks it in the library
 		t.Fatal(err)
 	}
@@ -595,5 +600,44 @@ func TestPrune(t *testing.T) {
 	e.w.prune(ctx)
 	if d := e.jobs(t, store.JobDone); len(d) != 0 {
 		t.Fatalf("old done job kept: %+v", d)
+	}
+}
+
+func TestMatchJobRunsAndMissesAreRetriedMonthly(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.svc.ArtistJSON(ctx, artistA); err != nil {
+		t.Fatal(err)
+	}
+	q := e.jobs(t, "queued")
+	if len(q) != 1 || q[0].Kind != store.JobMatch || q[0].Provider != discogs {
+		t.Fatalf("queued %+v, want one discogs match", q)
+	}
+	e.runAll(t)
+	done := e.jobs(t, "done")
+	if len(done) != 1 || !strings.Contains(done[0].LastError, "no confident match") {
+		t.Fatalf("done %+v", done)
+	}
+	// The scheduler doesn't search again for a month.
+	e.clk.Add(25 * time.Hour)
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range e.jobs(t, "queued") {
+		if j.Kind == store.JobMatch {
+			t.Fatalf("match queued again after a day: %+v", j)
+		}
+	}
+	e.runAll(t)
+	e.clk.Add(31 * 24 * time.Hour)
+	if _, err := e.w.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, j := range e.jobs(t, "queued") {
+		found = found || j.Kind == store.JobMatch
+	}
+	if !found {
+		t.Error("match not retried after a month")
 	}
 }

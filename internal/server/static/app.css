@@ -287,3 +287,14 @@ ol.providers { list-style: none; padding: 0; margin: 0; }
   .requests td:nth-child(5), .requests th:nth-child(5), .requests td:nth-child(6), .requests th:nth-child(6) { display: none; }
   .hero-art { width: 88px; height: 88px; font-size: 2rem; }
 }
+
+/* Providers card */
+table.matches td { vertical-align: middle; }
+table.matches form.inline { margin: 0; flex-wrap: wrap; }
+table.matches form.inline label { flex: 1 1 16rem; }
+table.matches small { display: block; margin-top: .3rem; }
+details.unmatched { margin-top: .9rem; }
+details.unmatched summary { cursor: pointer; color: var(--muted); }
+details.unmatched ul { margin: .5rem 0 0; padding-left: 1.2rem; }
+details.unmatched li { margin: .2rem 0; }
+table.disco .badge.muted { margin-left: .25rem; font-size: .7rem; }

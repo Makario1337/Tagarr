@@ -259,13 +259,20 @@ func (s *Service) moveEntity(ctx context.Context, t, oldID, newID, reason string
 				`UPDATE source_records SET entity_id = ? WHERE entity_type = ? AND entity_id = ?`,
 				`UPDATE source_links SET entity_id = ? WHERE entity_type = ? AND entity_id = ?`,
 				`UPDATE OR IGNORE overrides SET entity_id = ? WHERE entity_type = ? AND entity_id = ?`,
+				`UPDATE OR IGNORE match_decisions SET entity_id = ? WHERE entity_type = ? AND entity_id = ?`,
 			} {
 				if _, err := tx.ExecContext(ctx, q, newID, t, oldID); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM overrides WHERE entity_type = ? AND entity_id = ?`, t, oldID); err != nil {
-				return err
+			for _, q := range []string{
+				`DELETE FROM overrides WHERE entity_type = ? AND entity_id = ?`,
+				`DELETE FROM match_decisions WHERE entity_type = ? AND entity_id = ?`,
+				`DELETE FROM match_attempts WHERE entity_type = ? AND entity_id = ?`,
+			} {
+				if _, err := tx.ExecContext(ctx, q, t, oldID); err != nil {
+					return err
+				}
 			}
 			if t == store.Artist {
 				if _, err := tx.ExecContext(ctx, `UPDATE albums SET artist_id = ? WHERE artist_id = ?`, newID, oldID); err != nil {

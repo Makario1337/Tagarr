@@ -26,6 +26,8 @@
   <div class="fields">{{range .Data.Rows}}{{template "field-row" .}}{{end}}</div>
 </section>
 
+{{if .Data.Match.Links}}{{template "providers" .Data.Match}}{{end}}
+
 <h2 class="section-title">Releases and tracks</h2>
 {{range .Data.Releases}}{{template "release" .}}{{else}}<p class="muted">No releases.</p>{{end}}
 

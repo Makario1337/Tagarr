@@ -183,6 +183,8 @@ func (s *Store) DeleteEntity(ctx context.Context, entityType, id string) error {
 			`DELETE FROM source_links WHERE entity_type = '` + entityType + `' AND entity_id = ?`,
 			`DELETE FROM source_records WHERE entity_type = '` + entityType + `' AND entity_id = ?`,
 			`DELETE FROM rendered WHERE entity_type = '` + entityType + `' AND entity_id = ?`,
+			`DELETE FROM match_decisions WHERE entity_type = '` + entityType + `' AND entity_id = ?`,
+			`DELETE FROM match_attempts WHERE entity_type = '` + entityType + `' AND entity_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err

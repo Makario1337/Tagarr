@@ -35,6 +35,9 @@ func (s *Server) artistRoutes(r chi.Router) {
 	r.Post("/artists/{id}/albums", s.handleAlbumNew)
 	r.Post("/artists/{id}/link", s.handleArtistLink)
 	r.Post("/artists/{id}/refresh", s.handleRefresh(store.Artist))
+	r.Post("/artists/{id}/match/{provider}", s.handleMatchSet(store.Artist))
+	r.Post("/artists/{id}/match/{provider}/unlink", s.handleMatchUnlink(store.Artist))
+	r.Post("/artists/{id}/match/{provider}/rematch", s.handleRematch)
 	r.Post("/artists/{id}/delete", s.handleDelete(store.Artist))
 
 	r.Get("/albums/{id}", s.handleAlbumEditor)
@@ -43,6 +46,8 @@ func (s *Server) artistRoutes(r chi.Router) {
 	r.Post("/albums/{id}/tracks/{release}", s.handleTracksSave)
 	r.Post("/albums/{id}/tracks/{release}/reset", s.handleTracksReset)
 	r.Post("/albums/{id}/refresh", s.handleRefresh(store.Album))
+	r.Post("/albums/{id}/match/{provider}", s.handleMatchSet(store.Album))
+	r.Post("/albums/{id}/match/{provider}/unlink", s.handleMatchUnlink(store.Album))
 	r.Post("/albums/{id}/delete", s.handleDelete(store.Album))
 }
 
@@ -510,6 +515,29 @@ type artistEditorData struct {
 	Poster         string // image URLs: loaded by the browser, never fetched or stored by Tagarr
 	Fanart         string
 	Jobs           []store.Job // queued or running refreshes
+	Match          *matchData
+}
+
+// matchData is the "Providers" card: the entity's links to every enabled provider.
+type matchData struct {
+	Type      string // artist | album
+	ID        string
+	Links     []service.ProviderLink
+	Unmatched []service.UnmatchedGroup
+	CSRF      string
+	Editable  bool // some provider can be linked or unlinked
+}
+
+func (s *Server) matchData(r *http.Request, t, id, csrf string) *matchData {
+	m := &matchData{Type: t, ID: id, CSRF: csrf}
+	m.Links, _ = s.Svc.ProviderLinks(r.Context(), t, id)
+	for _, l := range m.Links {
+		m.Editable = m.Editable || l.Matchable
+	}
+	if t == store.Artist {
+		m.Unmatched, _ = s.Svc.UnmatchedAlbums(r.Context(), id)
+	}
+	return m
 }
 
 type discoData struct {
@@ -521,7 +549,8 @@ type discoData struct {
 	SecondaryTypes []string
 	Served         int
 	CSRF           string
-	Covers         map[string]string // album ID → cover URL (albums with a rendered document)
+	Covers         map[string]string           // album ID → cover URL (albums with a rendered document)
+	Matches        map[string][]store.LinkInfo // album ID → links to matched providers
 }
 
 func (s *Server) discoData(r *http.Request, ed *service.ArtistEdit) *discoData {
@@ -555,6 +584,7 @@ func (s *Server) discoData(r *http.Request, ed *service.ArtistEdit) *discoData {
 		idList = append(idList, e.ID)
 	}
 	d.Covers, _ = s.Store.RenderedCovers(r.Context(), idList)
+	d.Matches, _ = s.Store.MatchedLinks(r.Context(), store.Album, idList)
 	return d
 }
 
@@ -588,7 +618,9 @@ func (s *Server) handleArtistEditor(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(w, r, title, "artists", nil)
 	jobs, _ := s.Store.OpenJobs(r.Context(), store.Artist, ed.Entity.ID)
 	p.Data = &artistEditorData{Ed: ed, Rows: artistRows(ed, p.CSRF), Disco: s.discoData(r, ed), CSRF: p.CSRF,
-		Poster: pickImage(ed.Merged.Images, "poster", "logo", "fanart"), Fanart: pickImage(ed.Merged.Images, "fanart", "banner"), Jobs: jobs}
+		Poster: pickImage(ed.Merged.Images, "poster", "logo", "fanart"), Fanart: pickImage(ed.Merged.Images, "fanart", "banner"), Jobs: jobs,
+		Match: s.matchData(r, store.Artist, ed.Entity.ID, p.CSRF)}
+	p.Flash = matchFlash(r.URL.Query().Get("ok"))
 	switch r.URL.Query().Get("ok") {
 	case "created":
 		p.Flash = "Manual artist created. Search for it in Lidarr's \"Add New\" to add it."
@@ -729,6 +761,7 @@ type albumEditorData struct {
 	CSRF     string
 	Cover    string
 	Jobs     []store.Job
+	Match    *matchData
 }
 
 func releaseViews(ed *service.AlbumEdit, csrf string) []*releaseView {
@@ -767,7 +800,8 @@ func (s *Server) handleAlbumEditor(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(w, r, title, "artists", nil)
 	jobs, _ := s.Store.OpenJobs(r.Context(), store.Album, ed.Entity.ID)
 	p.Data = &albumEditorData{Ed: ed, Rows: albumRows(ed, p.CSRF), Releases: releaseViews(ed, p.CSRF), CSRF: p.CSRF,
-		Cover: pickImage(ed.Merged.Images, "cover", "disc"), Jobs: jobs}
+		Cover: pickImage(ed.Merged.Images, "cover", "disc"), Jobs: jobs, Match: s.matchData(r, store.Album, ed.Entity.ID, p.CSRF)}
+	p.Flash = matchFlash(r.URL.Query().Get("ok"))
 	switch r.URL.Query().Get("ok") {
 	case "created":
 		p.Flash = "Manual album created. Lidarr adds it on its next refresh of the artist."
@@ -888,4 +922,49 @@ func mbURL(t, id string) string {
 		t = "release-group"
 	}
 	return "https://musicbrainz.org/" + t + "/" + url.PathEscape(id)
+}
+
+// ---------------------------------------------------------------- provider matches
+
+func matchFlash(code string) string {
+	switch code {
+	case "matched":
+		return "Linked. The provider's data is fetched in the background; refresh this page in a moment."
+	case "unmatched":
+		return "Unlinked. Tagarr won't match that provider ID to this again."
+	case "rematch":
+		return "Searching again in the background (see Jobs)."
+	}
+	return ""
+}
+
+func (s *Server) handleMatchSet(t string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if err := s.Svc.SetMatch(r.Context(), t, id, chi.URLParam(r, "provider"), r.PostFormValue("pid")); err != nil {
+			s.errorPage(w, r, err)
+			return
+		}
+		redirect(w, r, "/"+t+"s/"+id+"?ok=matched")
+	}
+}
+
+func (s *Server) handleMatchUnlink(t string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if err := s.Svc.Unmatch(r.Context(), t, id, chi.URLParam(r, "provider")); err != nil {
+			s.errorPage(w, r, err)
+			return
+		}
+		redirect(w, r, "/"+t+"s/"+id+"?ok=unmatched")
+	}
+}
+
+func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.Svc.RematchArtist(r.Context(), id, chi.URLParam(r, "provider")); err != nil {
+		s.errorPage(w, r, err)
+		return
+	}
+	redirect(w, r, "/artists/"+id+"?ok=rematch")
 }

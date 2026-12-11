@@ -59,6 +59,8 @@ func DefaultConfig() Config {
 // Enqueuer receives work that should happen in the background (completing a partial fetch, refreshing).
 type Enqueuer interface {
 	EnqueueRefresh(ctx context.Context, entityType, id, provider string, priority int) error
+	// EnqueueMatch queues looking for the entity on a provider it isn't linked to (see MatchJob).
+	EnqueueMatch(ctx context.Context, entityType, id, provider string, priority int) error
 }
 
 // Service is safe for concurrent use.

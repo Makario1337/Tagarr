@@ -167,12 +167,13 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
   <table class="disco">
     <thead><tr><th></th><th>Date</th><th>Title</th><th>Type</th><th>Status</th><th></th></tr></thead>
     <tbody>
-    {{$a := .ArtistID}}{{$covers := .Covers}}
+    {{$a := .ArtistID}}{{$covers := .Covers}}{{$matches := .Matches}}
     {{range .Entries}}
       <tr class="{{if .Excluded}}excluded{{end}}">
         <td class="cover-cell">{{with get $covers .ID}}<img class="cover" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{else}}<span class="cover ph">{{template "icon" "disc"}}</span>{{end}}</td>
         <td class="nowrap">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}<span class="muted">—</span>{{end}}</td>
-        <td><a href="/albums/{{.ID}}">{{.Title}}</a> {{if .Manual}}<span class="badge edit">manual</span>{{end}}</td>
+        <td><a href="/albums/{{.ID}}">{{.Title}}</a> {{if .Manual}}<span class="badge edit">manual</span>{{end}}
+          {{range linksOf $matches .ID}}<span class="badge muted" title="{{matchMethod .Method .Score}}">{{providerLabel .Provider}}</span>{{end}}</td>
         <td>{{.Type}}{{range .SecondaryTypes}} · {{.}}{{end}}</td>
         <td>{{if .Excluded}}<span class="badge warn">{{.Excluded}}</span>{{else}}<span class="badge ok">served</span>{{end}}</td>
         <td class="nowrap">
@@ -346,7 +347,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
     <tbody>
     {{range .Done}}
       <tr><td>{{template "job-entity" .}}{{if .LastError}}<div class="muted small">{{.LastError}}</div>{{end}}</td><td>{{.Provider}}</td>
-        <td><span class="badge">{{.Reason}}</span></td><td class="muted">{{sub .FinishedAt .StartedAt}}s</td>
+        <td>{{if eq .Kind "match"}}<span class="badge src" title="Looking for this artist on the provider">match</span> {{end}}<span class="badge">{{.Reason}}</span></td><td class="muted">{{sub .FinishedAt .StartedAt}}s</td>
         <td class="muted nowrap">{{ago .FinishedAt}}</td></tr>
     {{end}}
     </tbody>
@@ -362,7 +363,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
 <tr>
   <td>{{template "job-entity" .}}{{if .LastError}}<div class="err small">attempt {{.Attempts}}: {{.LastError}}</div>{{end}}</td>
   <td>{{.Provider}}</td>
-  <td><span class="badge">{{.Reason}}</span></td>
+  <td>{{if eq .Kind "match"}}<span class="badge src" title="Looking for this artist on the provider">match</span> {{end}}<span class="badge">{{.Reason}}</span></td>
   <td>{{if eq .State "running"}}<span class="badge ok live">running</span>{{else if .Attempts}}<span class="badge warn">retry {{inc .Attempts}}/{{.MaxAttempts}}</span>{{else}}<span class="badge muted">queued</span>{{end}}</td>
   <td class="muted nowrap">{{if eq .State "running"}}started {{ago .StartedAt}}{{else}}{{until .RunAfter}}{{end}}</td>
 </tr>
@@ -372,6 +373,59 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
 <p class="refresh-line small">
   <span>{{template "icon" "clock"}} refreshed {{ago $e.LastRefreshedAt}}</span>
   {{if and $e.InLibrary (not .Ed.Manual)}}{{if $e.NextRefreshAt}}<span>next {{until $e.NextRefreshAt}}</span>{{end}}{{else if not .Ed.Links}}<span class="muted">nothing upstream to refresh</span>{{else}}<span class="muted">refreshed on schedule once Lidarr has it</span>{{end}}
-  {{range .Jobs}}<a href="/jobs" class="badge {{if eq .State "running"}}ok live{{else if .Attempts}}warn{{else}}muted{{end}}">{{.Provider}}: {{if eq .State "running"}}refreshing{{else if .Attempts}}retrying {{until .RunAfter}}{{else}}queued{{end}}</a>{{end}}
+  {{range .Jobs}}<a href="/jobs" class="badge {{if eq .State "running"}}ok live{{else if .Attempts}}warn{{else}}muted{{end}}">{{.Provider}}: {{if eq .State "running"}}{{if eq .Kind "match"}}matching{{else}}refreshing{{end}}{{else if .Attempts}}retrying {{until .RunAfter}}{{else}}queued{{end}}</a>{{end}}
 </p>
+{{end}}
+
+{{define "providers"}}
+<section class="card" id="providers">
+  <h2>Providers</h2>
+  <p class="muted small">Where this {{.Type}} is on each enabled provider. Structure (name, {{if eq .Type "album"}}title, type, release date and
+  tracks{{else}}album list{{end}}) comes from the provider it was found on; matched providers only add descriptions, genres, images, links
+  and ratings. Matches come from MusicBrainz links first, then from {{if eq .Type "album"}}title, year, track count and type{{else}}the name
+  and shared albums{{end}}.</p>
+  <table class="matches">
+    <thead><tr><th>Provider</th><th>ID</th><th>How</th><th></th></tr></thead>
+    <tbody>
+    {{$m := .}}
+    {{range .Links}}
+      <tr>
+        <td class="nowrap"><strong>{{.Label}}</strong></td>
+        {{if .ProviderID}}
+          <td class="wrap">{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer"><code>{{.ProviderID}}</code> {{template "icon" "external"}}</a>{{else}}<code>{{.ProviderID}}</code>{{end}}</td>
+          <td>{{if .Origin}}<span class="badge src">source</span>{{else}}<span class="badge {{if eq .Method "auto"}}warn{{else}}ok{{end}}">{{matchMethod .Method .Score}}</span>{{end}}</td>
+          <td class="nowrap">{{if .Matchable}}
+            <form method="post" action="/{{$m.Type}}s/{{$m.ID}}/match/{{.Provider}}/unlink" class="inline-form" data-confirm="Unlink {{.Label}}? Its data is removed from this {{$m.Type}}, and this ID won't be matched to it again.">
+              <input type="hidden" name="_csrf" value="{{$m.CSRF}}"><button type="submit" class="link">Unlink</button></form>{{end}}</td>
+        {{else}}
+          <td colspan="2">{{if .Matchable}}
+            <form method="post" action="/{{$m.Type}}s/{{$m.ID}}/match/{{.Provider}}" class="inline">
+              <input type="hidden" name="_csrf" value="{{$m.CSRF}}">
+              <label class="grow">{{.Label}} ID or link <input name="pid" required maxlength="300" placeholder="{{.Label}} {{$m.Type}} ID or URL"></label>
+              <button type="submit">Link</button>
+            </form>
+            {{if .Attempt}}<small class="muted">Last search {{ago .AttemptAt.Unix}}: {{.Attempt}}</small>{{end}}
+            {{else}}<span class="muted">not linked</span>{{end}}</td>
+          <td class="nowrap">{{if and .Matchable (eq $m.Type "artist")}}
+            <form method="post" action="/artists/{{$m.ID}}/match/{{.Provider}}/rematch" class="inline-form">
+              <input type="hidden" name="_csrf" value="{{$m.CSRF}}"><button type="submit" class="link">Search again</button></form>{{end}}</td>
+        {{end}}
+      </tr>
+    {{else}}
+      <tr><td colspan="4" class="empty">No providers enabled.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{if eq .Type "album"}}<p class="muted small">Albums are matched when the artist's data on that provider is fetched. A link you set or
+  remove here sticks.</p>{{end}}
+  {{range .Unmatched}}
+    <details class="unmatched">
+      <summary>{{len .Albums}} {{.Label}} album{{if ne (len .Albums) 1}}s{{end}} not matched to any album here</summary>
+      <p class="muted small">Other editions, releases MusicBrainz doesn't list, or matches too uncertain to make. To link one, open the album
+      here and paste its {{.Label}} link under Providers.</p>
+      <ul>{{range .Albums}}<li>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+        <span class="muted small">{{.Type}}{{with .Date}} · {{.}}{{end}} · <code>{{.ProviderID}}</code></span></li>{{end}}</ul>
+    </details>
+  {{end}}
+</section>
 {{end}}

@@ -17,6 +17,9 @@ const (
 // JobRefresh re-fetches one entity from one provider.
 const JobRefresh = "refresh"
 
+// JobMatch looks for an entity on a provider it isn't linked to yet (see service.MatchJob).
+const JobMatch = "match"
+
 // Job is one row of the persistent background queue.
 type Job struct {
 	ID          int64

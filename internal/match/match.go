@@ -51,6 +51,9 @@ type Item struct {
 	TrackCount int
 	// RefKeys are the Refs keys that may hold this item's ID (e.g. "discogs-master" for a Discogs master).
 	RefKeys []string
+	// RefID is the item's ID as MusicBrainz writes it in Refs, when it differs from ProviderID (Discogs "m5542"
+	// is "5542" there).
+	RefID string
 }
 
 // Result is a match of one item.
@@ -121,8 +124,12 @@ func Albums(cands []Candidate, items []Item, decisions []Decision) (matched []Re
 		}
 		// MusicBrainz links.
 		var linked []*Candidate
+		refID := it.RefID
+		if refID == "" {
+			refID = it.ProviderID
+		}
 		for _, key := range it.RefKeys {
-			for _, c := range refIndex[key+"\x00"+it.ProviderID] {
+			for _, c := range refIndex[key+"\x00"+refID] {
 				if !rejected[[2]string{it.ProviderID, c.ID}] && !containsCand(linked, c) {
 					linked = append(linked, c)
 				}

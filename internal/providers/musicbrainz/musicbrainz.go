@@ -249,8 +249,10 @@ func mapRelations(rels []mbRelation, kind string) ([]model.Link, map[string]stri
 		u := r.URL.Resource
 		links = append(links, model.Link{Type: providers.LinkLabel(u), URL: u})
 		if m := reDiscogs.FindStringSubmatch(u); m != nil {
-			if (kind == "artist" && m[1] == "artist") || (kind == "album" && m[1] == "master") {
+			if kind == "artist" && m[1] == "artist" {
 				pids[ids.SourceDiscogs] = m[2]
+			} else if kind == "album" && m[1] == "master" {
+				pids[ids.SourceDiscogs] = "m" + m[2] // the Discogs adapter's album ID format
 			}
 		}
 		if m := reDeezer.FindStringSubmatch(u); m != nil && m[1] == kind {

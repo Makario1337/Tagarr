@@ -9,6 +9,7 @@ import (
 
 	"tagarr/internal/ids"
 	"tagarr/internal/lidarr"
+	"tagarr/internal/match"
 	"tagarr/internal/model"
 	"tagarr/internal/providers"
 	"tagarr/internal/ratelimit"
@@ -99,11 +100,13 @@ func (s *Service) SearchArtists(ctx context.Context, query string) ([]lidarr.Art
 	q := strings.ToLower(strings.TrimSpace(query))
 	out := []lidarr.ArtistResource{}
 	seen := map[string]bool{}
+	names := map[string]bool{} // normalized names of the hits so far
 	add := func(r lidarr.ArtistResource) {
 		if seen[r.ID] {
 			return
 		}
 		seen[r.ID] = true
+		names[match.NormalizeName(r.ArtistName)] = true
 		empty := []lidarr.AlbumSummaryResource{}
 		r.Albums = &empty // search results don't need discographies; Lidarr ignores them here
 		out = append(out, r)
@@ -134,6 +137,10 @@ func (s *Service) SearchArtists(ctx context.Context, query string) ([]lidarr.Art
 				if pid != "" {
 					if linked, _ := s.Store.LinkedEntity(ctx, store.Artist, p.Name(), pid); linked != "" {
 						id = linked
+					} else if names[match.NormalizeName(h.Artist.Name)] {
+						// Most likely an artist a higher-priority provider already found: showing it twice would
+						// make Lidarr users add the copy, which can't be matched to the original any more.
+						continue
 					} else {
 						_ = s.Store.EnsureEntity(ctx, store.Artist, id, p.Name(), "")
 						_ = s.Store.Link(ctx, store.Artist, id, p.Name(), pid)
@@ -195,11 +202,13 @@ func (s *Service) SearchAlbums(ctx context.Context, query, artist string, maxFet
 	a := strings.ToLower(strings.TrimSpace(artist))
 	out := []lidarr.AlbumResource{}
 	seen := map[string]bool{}
+	titles := map[string]bool{} // normalized "artist / title" of the hits so far
 	add := func(al *lidarr.AlbumResource) {
 		if al == nil || seen[al.ID] || !lidarr.HasPlayableRelease(al) {
 			return
 		}
 		seen[al.ID] = true
+		titles[albumKey(albumArtistName(al), al.Title)] = true
 		out = append(out, *al)
 	}
 	local, err := s.localAlbumHits(ctx, q, a, 5)
@@ -223,6 +232,13 @@ func (s *Service) SearchAlbums(ctx context.Context, query, artist string, maxFet
 			continue
 		}
 		for _, h := range hits {
+			if p.Name() != ids.SourceMusicBrainz && h.ProviderID != "" {
+				if linked, _ := s.Store.LinkedEntity(ctx, store.Album, p.Name(), h.ProviderID); linked != "" {
+					h.AlbumID = linked // matched to an album Tagarr knows: show that one
+				} else if titles[albumKey(h.ArtistName, h.Title)] {
+					continue // the same album from a higher-priority provider
+				}
+			}
 			if seen[h.AlbumID] {
 				continue
 			}
@@ -232,8 +248,10 @@ func (s *Service) SearchAlbums(ctx context.Context, query, artist string, maxFet
 				}
 				fetched++
 				if p.Name() != ids.SourceMusicBrainz && h.ProviderID != "" {
-					_ = s.Store.EnsureEntity(ctx, store.Album, h.AlbumID, p.Name(), h.ArtistID)
-					_ = s.Store.Link(ctx, store.Album, h.AlbumID, p.Name(), h.ProviderID)
+					if e, _ := s.Store.GetEntity(ctx, store.Album, h.AlbumID); e == nil {
+						_ = s.Store.EnsureEntity(ctx, store.Album, h.AlbumID, p.Name(), h.ArtistID)
+						_ = s.Store.Link(ctx, store.Album, h.AlbumID, p.Name(), h.ProviderID)
+					}
 				}
 			}
 			al, err := s.albumResource(ctx, h.AlbumID)
@@ -248,6 +266,22 @@ func (s *Service) SearchAlbums(ctx context.Context, query, artist string, maxFet
 		return nil, errors.Join(errs...)
 	}
 	return out, nil
+}
+
+func albumKey(artist, title string) string {
+	return match.NormalizeName(artist) + "\x00" + match.NormalizeTitle(title)
+}
+
+func albumArtistName(al *lidarr.AlbumResource) string {
+	for _, a := range al.Artists {
+		if a.ID == al.ArtistID {
+			return a.ArtistName
+		}
+	}
+	if len(al.Artists) > 0 {
+		return al.Artists[0].ArtistName
+	}
+	return ""
 }
 
 // SearchAll answers search?type=all (Lidarr's "Add New" search box): artists first, then albums.

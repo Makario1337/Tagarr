@@ -1,6 +1,8 @@
 {{define "content"}}
 <header class="page-head"><div><h1>Sources</h1>
-<p class="muted">Providers are asked in this order; for every field the first provider with a value wins (manual overrides always win).
+<p class="muted">An artist or album keeps the structure of the provider it was found on (name, title, type, release date, album list and
+tracks: what Lidarr keys on). Other enabled providers are matched to it, MusicBrainz links first, and add descriptions, genres, images,
+links and ratings; for those fields the first provider in this order with a value wins (manual overrides always win).
 Drag a card by its handle or use the arrows to change the priority. Credentials are stored in the database under <code>/config</code>.</p></div></header>
 {{template "source-list" .Data}}
 {{end}}

@@ -15,7 +15,6 @@
       <p class="muted small ids">
         ID <code>{{$ed.Entity.ID}}</code>
         {{with mbURL "artist" $ed.Entity.ID}}· <a href="{{.}}" target="_blank" rel="noopener noreferrer">MusicBrainz {{template "icon" "external"}}</a>{{end}}
-        {{range $p, $pid := $ed.Links}}{{if ne $p "musicbrainz"}}· {{$p}} <code>{{$pid}}</code>{{end}}{{end}}
         {{if $ed.OldIDs}}· previously {{range $ed.OldIDs}}<code>{{.}}</code> {{end}}{{end}}
       </p>
       {{template "refresh-line" .Data}}
@@ -36,6 +35,8 @@
   <h2>Albums</h2>
   {{template "discography" .Data.Disco}}
 </section>
+
+{{if .Data.Match.Links}}{{template "providers" .Data.Match}}{{end}}
 
 <section class="card">
   <h2>Add a manual album</h2>

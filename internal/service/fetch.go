@@ -112,6 +112,11 @@ func (s *Service) fetchOnDemand(ctx context.Context, t, id string) ([]byte, erro
 		// A generated ID Tagarr has no record of (database reset?). Never 404 it: Lidarr would delete the artist.
 		return nil, fmt.Errorf("%w: unknown Tagarr ID %s (no record in the database)", ErrUnavailable, id)
 	}
+	if ent != nil && !ownsStructure(ent, provider) {
+		// Only the origin provider can say what this entity is; a matched provider's IDs differ (fetching from it
+		// would redirect Lidarr to its generated ID, or 404 an entity that exists).
+		return nil, fmt.Errorf("%w: %s (where %s %s comes from) is disabled", ErrUnavailable, ent.Origin, t, id)
+	}
 	p, enabled := s.Registry.Get(provider)
 	if p == nil || !enabled {
 		return nil, fmt.Errorf("%w: provider %s is disabled", ErrUnavailable, provider)
@@ -155,6 +160,9 @@ func (s *Service) fetchOnDemand(ctx context.Context, t, id string) ([]byte, erro
 		}
 	}
 	_ = s.Store.MarkRefreshed(ctx, t, newID, next)
+	if t == store.Artist {
+		s.queueMatches(context.WithoutCancel(ctx), newID, PriorityMatch)
+	}
 
 	if newID != id {
 		// The upstream merged this entity into another one: remember the old ID and redirect (Lidarr follows and
@@ -192,7 +200,13 @@ func (s *Service) IngestArtist(ctx context.Context, provider, pid string, a *mod
 			return err
 		}
 	}
+	structural := true
 	if err := s.Store.WithTx(ctx, func(st *store.Store) error {
+		ent, err := st.GetEntity(ctx, store.Artist, a.ID)
+		if err != nil {
+			return err
+		}
+		structural = ownsStructure(ent, provider)
 		if err := st.EnsureEntity(ctx, store.Artist, a.ID, provider, ""); err != nil {
 			return err
 		}
@@ -209,6 +223,9 @@ func (s *Service) IngestArtist(ctx context.Context, provider, pid string, a *mod
 			return err
 		}
 		for _, al := range a.Albums {
+			if !structural {
+				break // a matched provider's albums are linked to the origin's albums by matchAlbums
+			}
 			if err := st.EnsureEntity(ctx, store.Album, al.ID, provider, a.ID); err != nil {
 				return err
 			}
@@ -224,7 +241,16 @@ func (s *Service) IngestArtist(ctx context.Context, provider, pid string, a *mod
 	}); err != nil {
 		return err
 	}
+	if !structural {
+		return s.matchAlbums(ctx, a.ID, provider, a)
+	}
 	return nil
+}
+
+// ownsStructure reports whether provider's data defines the entity (it's new, or comes from that provider). Manual
+// entities take everything linked to them.
+func ownsStructure(ent *store.Entity, provider string) bool {
+	return ent == nil || ent.Origin == "" || ent.Origin == provider || ent.Origin == ids.SourceManual
 }
 
 // IngestAlbum stores one provider's album record, links, its primary artist stub and the recording index.
@@ -237,6 +263,7 @@ func (s *Service) IngestAlbum(ctx context.Context, provider, pid string, al *mod
 		if err != nil {
 			return err
 		}
+		structural := ownsStructure(ent, provider) && (ent == nil || ent.Origin != ids.SourceManual)
 		artistID := al.ArtistID
 		if ent != nil && ent.ArtistID != "" {
 			artistID = "" // keep the artist the album was registered under
@@ -249,6 +276,11 @@ func (s *Service) IngestAlbum(ctx context.Context, provider, pid string, al *mod
 		}
 		if err := st.SaveSourceRecord(ctx, store.Album, al.ID, provider, pid, al); err != nil {
 			return err
+		}
+		if !structural {
+			// A matched provider: its artist and recording IDs aren't the ones Lidarr is served. Registering them
+			// would move the artist's link to a stray entity, and replace the fingerprint index.
+			return st.ClearNotFound(ctx, store.Album, al.ID)
 		}
 		// Register referenced artists so a later artist/{id} request knows where to fetch them.
 		for _, ref := range al.Artists {
@@ -293,7 +325,17 @@ func (s *Service) Refresh(ctx context.Context, t, id, provider string) error {
 	}
 	var errs []error
 	refreshed := 0
-	for _, name := range s.Registry.Order() {
+	order := s.Registry.Order()
+	if o := s.origin(ctx, t, id); o != "" {
+		// The origin first: matching a provider's albums needs the origin's current discography.
+		order = append([]string{o}, order...)
+	}
+	done := map[string]bool{}
+	for _, name := range order {
+		if done[name] {
+			continue
+		}
+		done[name] = true
 		if provider != "" && name != provider {
 			continue
 		}

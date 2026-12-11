@@ -218,6 +218,20 @@ func (w *Worker) EnqueueRefresh(ctx context.Context, t, id, provider string, pri
 	return err
 }
 
+// EnqueueMatch implements service.Enqueuer.
+func (w *Worker) EnqueueMatch(ctx context.Context, t, id, provider string, priority int) error {
+	reason := "new artist"
+	if priority >= PriorityManual {
+		reason = "manual"
+	}
+	if err := w.St.EnqueueJob(ctx, store.JobSpec{Kind: store.JobMatch, EntityType: t, EntityID: id, Provider: provider,
+		Priority: priority, Reason: reason, Fresh: priority >= PriorityManual}); err != nil {
+		return err
+	}
+	w.Wake()
+	return nil
+}
+
 // Enqueue queues refresh jobs and returns how many providers were queued.
 func (w *Worker) Enqueue(ctx context.Context, t, id, provider string, priority int, reason string) (int, error) {
 	provs := []string{provider}
@@ -361,6 +375,19 @@ func (w *Worker) scheduleEntity(ctx context.Context, t, id string) (int, error) 
 		}
 		queued++
 	}
+	if t == store.Artist {
+		due, err := w.Svc.DueMatches(ctx, id, false)
+		if err != nil {
+			return queued, err
+		}
+		for _, p := range due {
+			if err := w.St.EnqueueJob(ctx, store.JobSpec{Kind: store.JobMatch, EntityType: t, EntityID: id, Provider: p,
+				Priority: PriorityScheduled, Reason: "scheduled"}); err != nil {
+				return queued, err
+			}
+			queued++
+		}
+	}
 	if next.Sub(now) < time.Minute {
 		next = now.Add(time.Minute)
 	}
@@ -485,6 +512,8 @@ func (w *Worker) runJob(ctx context.Context, j *store.Job) {
 	switch j.Kind {
 	case store.JobRefresh:
 		note, err = w.Svc.RefreshJob(jctx, j.EntityType, j.EntityID, j.Provider)
+	case store.JobMatch:
+		note, err = w.Svc.MatchJob(jctx, j.EntityType, j.EntityID, j.Provider)
 	default:
 		err = fmt.Errorf("%w: unknown job kind %q", service.ErrGoneUpstream, j.Kind)
 	}

@@ -17,6 +17,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"tagarr/internal/auth"
+	"tagarr/internal/match"
+	"tagarr/internal/service"
 	"tagarr/internal/store"
 )
 
@@ -51,6 +53,20 @@ func staticHandler() http.Handler {
 }
 
 var funcs = template.FuncMap{
+	"providerLabel": service.ProviderLabel,
+	"matchMethod": func(method string, score float64) string {
+		switch method {
+		case match.MethodMusicBrainz:
+			return "linked in MusicBrainz"
+		case match.MethodManual:
+			return "set by you"
+		case match.MethodName:
+			return "same name"
+		case match.MethodAuto:
+			return fmt.Sprintf("matched %d%%", int(score*100+0.5))
+		}
+		return method
+	},
 	"ago": func(ts int64) string {
 		if ts == 0 {
 			return "never"
@@ -86,10 +102,11 @@ var funcs = template.FuncMap{
 		}
 		return "ok"
 	},
-	"get": func(m map[string]string, k string) string { return m[k] },
-	"inc": func(i int) int { return i + 1 },
-	"sub": func(a, b int64) int64 { return a - b },
-	"add": func(a, b int) int { return a + b },
+	"get":     func(m map[string]string, k string) string { return m[k] },
+	"linksOf": func(m map[string][]store.LinkInfo, k string) []store.LinkInfo { return m[k] },
+	"inc":     func(i int) int { return i + 1 },
+	"sub":     func(a, b int64) int64 { return a - b },
+	"add":     func(a, b int) int { return a + b },
 	"until": func(ts int64) string {
 		d := time.Until(time.Unix(ts, 0))
 		switch {
