@@ -1,5 +1,7 @@
 # Tagarr + a Lidarr already pointed at it, for testing.
-#   docker compose up -d --build
+#   docker compose up -d
+# Tagarr runs the released image from GitHub (linux/amd64 and linux/arm64). Pin a version instead of :latest to
+# update on your own schedule (e.g. ghcr.io/makario1337/tagarr:1.0.0); `docker compose pull` fetches a newer one.
 #   Tagarr: http://localhost:8689    Lidarr: http://localhost:8686
 # All state lives in ./data. The Lidarr part is a TEST setup: its login is disabled (Auth Method "External")
 # and it is only published on 127.0.0.1. Don't expose it like this.
@@ -11,11 +13,7 @@ x-ids: &ids
 
 services:
   tagarr:
-    build:
-      context: .
-      args:
-        VERSION: compose
-    image: tagarr:local
+    image: ghcr.io/makario1337/tagarr:latest
     container_name: tagarr
     stop_grace_period: 30s # lets in-flight Lidarr requests finish; background jobs are re-queued first
     environment:

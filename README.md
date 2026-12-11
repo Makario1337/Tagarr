@@ -10,10 +10,10 @@ Last.fm, and with your own edits on top.
 ## Quick start (test stack)
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
-This starts Tagarr on <http://localhost:8689> and a test Lidarr on <http://localhost:8686> that is already pointed
+This starts Tagarr (the released image `ghcr.io/makario1337/tagarr`, for linux/amd64 and linux/arm64) on <http://localhost:8689> and a test Lidarr on <http://localhost:8686> that is already pointed
 at Tagarr (a one-shot `lidarr-init` container sets the metadata source and a `/music` root folder). State lives in
 `./data`.
 
@@ -229,6 +229,17 @@ artists Lidarr has would then answer 503 until restored.
 ```sh
 go test ./...
 go run ./cmd/tagarr   # with TAGARR_CONFIG_DIR=./data/dev
+docker build -t tagarr:dev .   # a local image (set image: tagarr:dev in docker-compose.yml to run it)
+```
+
+### Releases
+
+Images are built only for releases, never for pushes to `main`. Publishing a GitHub release tagged `vX.Y.Z` runs
+`.github/workflows/release.yml`: tests, then a multi-arch image (linux/amd64, linux/arm64) pushed to
+`ghcr.io/makario1337/tagarr` as `X.Y.Z`, `X.Y`, `X` and `latest` (a pre-release gets only `X.Y.Z`).
+
+```sh
+gh release create v1.0.1 --generate-notes
 ```
 
 ## Known limitations (so far)
