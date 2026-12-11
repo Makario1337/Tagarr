@@ -272,10 +272,11 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
     <tr>
       <td>{{.Name}}{{if .Disambiguation}} <span class="muted small">({{.Disambiguation}})</span>{{end}}</td>
       <td>{{.Type}}</td>
-      <td>{{.Provider}}</td>
+      <td>{{providerLabel .Provider}}</td>
       <td class="nowrap">{{if .Known}}<a href="/artists/{{.ID}}">Open</a>{{else}}
         <form hx-post="/artists/import" hx-indicator="closest td" method="post" action="/artists/import" class="inline-form">
           <input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+          <input type="hidden" name="provider" value="{{.Provider}}"><input type="hidden" name="pid" value="{{.ProviderID}}">
           <button type="submit">Import</button></form>{{end}}</td>
     </tr>
   {{end}}

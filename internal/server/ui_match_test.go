@@ -27,7 +27,11 @@ func fakeDeezer(t *testing.T) *httptest.Server {
 				{"id":77777,"title":"Portishead","record_type":"album","release_date":"1997-09-29"},
 				{"id":55555,"title":"A Deezer Exclusive","record_type":"single","release_date":"2020-01-01"}],"total":4}`))
 		case "/search/artist":
-			w.Write([]byte(`{"data":[{"id":1069,"name":"Portishead"}],"total":1}`))
+			w.Write([]byte(`{"data":[{"id":1069,"name":"Portishead"},{"id":4242,"name":"Deezer Only Band"}],"total":2}`))
+		case "/artist/4242":
+			w.Write([]byte(`{"id":4242,"name":"Deezer Only Band","link":"https://www.deezer.com/artist/4242"}`))
+		case "/artist/4242/albums":
+			w.Write([]byte(`{"data":[{"id":5001,"title":"First Record","record_type":"album","release_date":"2021-03-05"}],"total":1}`))
 		default:
 			w.Write([]byte(`{"error":{"type":"DataException","message":"no data","code":800}}`))
 		}
@@ -147,5 +151,67 @@ func TestIconServedWithoutImageFiles(t *testing.T) {
 		case "png", "jpg", "jpeg", "gif", "webp", "ico", "svg", "avif", "bmp":
 			t.Errorf("image file shipped: %s", e.Name())
 		}
+	}
+}
+
+// An artist only Deezer has: importing it from Tagarr's search, or adding it from Lidarr's, creates it.
+func TestDeezerOnlyArtistCanBeImportedAndAdded(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	s.sources.BaseURLs = map[string]string{ids.SourceDeezer: fakeDeezer(t).URL}
+	c, _ := s.sources.Config(ids.SourceDeezer)
+	c.Enabled = true
+	if err := s.sources.Save(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	want := ids.Generate(ids.SourceDeezer, ids.Artist, "4242")
+
+	// Tagarr UI: Artists → Add → search → Import.
+	u := setupAdmin(t, s)
+	u.get("/artists") // the page the search runs in (and its CSRF token)
+	_, body := u.get("/artists/search?q=deezer+only+band")
+	if !strings.Contains(body, `name="pid" value="4242"`) {
+		t.Fatalf("search hit lacks the Deezer ID:\n%s", body)
+	}
+	resp, _ := u.post("/artists/import", url.Values{"id": {want}, "provider": {"deezer"}, "pid": {"4242"}})
+	expect(t, resp, http.StatusSeeOther, "/artists/"+want)
+	b, err := s.svc.ArtistJSON(ctx, want)
+	if err != nil {
+		t.Fatalf("served: %v", err)
+	}
+	var a lidarr.ArtistResource
+	_ = json.Unmarshal(b, &a)
+	if a.ArtistName != "Deezer Only Band" || len(*a.Albums) != 1 {
+		t.Errorf("artist %s with %d albums", a.ArtistName, len(*a.Albums))
+	}
+	// Importing again opens the same artist.
+	resp, _ = u.post("/artists/import", url.Values{"id": {want}, "provider": {"deezer"}, "pid": {"4242"}})
+	expect(t, resp, http.StatusSeeOther, "/artists/"+want)
+}
+
+func TestDeezerOnlyArtistFromLidarrSearch(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	s.sources.BaseURLs = map[string]string{ids.SourceDeezer: fakeDeezer(t).URL}
+	c, _ := s.sources.Config(ids.SourceDeezer)
+	c.Enabled = true
+	if err := s.sources.Save(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.svc.SearchArtists(ctx, "deezer only band")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, r := range res {
+		if r.ArtistName == "Deezer Only Band" {
+			id = r.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("not in search: %+v", res)
+	}
+	if _, err := s.svc.ArtistJSON(ctx, id); err != nil {
+		t.Errorf("adding it: %v", err)
 	}
 }

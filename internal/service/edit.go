@@ -632,11 +632,49 @@ func (s *Service) DeleteManual(ctx context.Context, t, id string) error {
 // ImportArtist fetches an artist from MusicBrainz into Tagarr (as Lidarr would on first request) and returns
 // its served ID (which differs if MusicBrainz merged it).
 func (s *Service) ImportArtist(ctx context.Context, mbid string) (string, error) {
-	id, err := ids.Normalize(mbid)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+	return s.ImportProviderArtist(ctx, ids.SourceMusicBrainz, mbid)
+}
+
+// ImportProviderArtist fetches an artist from a provider by its ID there (an MBID for MusicBrainz) and returns its
+// served ID. An artist of another provider is registered first (entity + link), as a Lidarr search does; one that is
+// already linked to an entity (e.g. matched to a MusicBrainz artist) opens that entity.
+func (s *Service) ImportProviderArtist(ctx context.Context, provider, pid string) (string, error) {
+	pid = strings.TrimSpace(pid)
+	if provider == "" {
+		provider = ids.SourceMusicBrainz
 	}
-	_, err = s.entityJSON(ctx, store.Artist, id, false)
+	var id string
+	if provider == ids.SourceMusicBrainz {
+		var err error
+		if id, err = ids.Normalize(pid); err != nil {
+			return "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
+	} else {
+		if p, enabled := s.Registry.Get(provider); p == nil || !enabled {
+			return "", conflict("%s is not enabled", providerLabel(provider))
+		}
+		if pid == "" {
+			return "", fmt.Errorf("%w: no %s ID", ErrBadRequest, providerLabel(provider))
+		}
+		linked, err := s.Store.LinkedEntity(ctx, store.Artist, provider, pid)
+		if err != nil {
+			return "", err
+		}
+		if linked != "" {
+			id = linked
+		} else {
+			if id, err = ids.ForSource(provider, ids.Artist, pid); err != nil {
+				return "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+			}
+			if err := s.Store.EnsureEntity(ctx, store.Artist, id, provider, ""); err != nil {
+				return "", err
+			}
+			if err := s.Store.Link(ctx, store.Artist, id, provider, pid); err != nil {
+				return "", err
+			}
+		}
+	}
+	_, err := s.entityJSON(ctx, store.Artist, id, false)
 	var re *RedirectError
 	if errors.As(err, &re) {
 		return re.NewID, nil
@@ -647,6 +685,7 @@ func (s *Service) ImportArtist(ctx context.Context, mbid string) (string, error)
 // ProviderHit is a provider search result for the import list.
 type ProviderHit struct {
 	Provider       string
+	ProviderID     string // the artist's ID on Provider
 	ID             string // served ID
 	Name           string
 	Disambiguation string
@@ -662,16 +701,23 @@ func (s *Service) SearchProviderArtists(ctx context.Context, q string) ([]Provid
 	}
 	var out []ProviderHit
 	var errs []error
-	for _, p := range s.Registry.Enabled() {
+	for _, p := range s.searchOrder() {
 		hits, err := s.cachedArtistSearch(ctx, p, strings.ToLower(q))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Name(), err))
 			continue
 		}
 		for _, h := range hits {
-			known, _ := s.Store.GetEntity(ctx, store.Artist, h.Artist.ID)
-			r, _ := s.Store.GetRendered(ctx, store.Artist, h.Artist.ID)
-			out = append(out, ProviderHit{Provider: p.Name(), ID: h.Artist.ID, Name: h.Artist.Name,
+			id, pid := h.Artist.ID, h.Artist.ID
+			if p.Name() != ids.SourceMusicBrainz {
+				pid = h.Artist.ProviderIDs[p.Name()]
+				if linked, _ := s.Store.LinkedEntity(ctx, store.Artist, p.Name(), pid); linked != "" {
+					id = linked // matched to (or already imported as) this entity
+				}
+			}
+			known, _ := s.Store.GetEntity(ctx, store.Artist, id)
+			r, _ := s.Store.GetRendered(ctx, store.Artist, id)
+			out = append(out, ProviderHit{Provider: p.Name(), ProviderID: pid, ID: id, Name: h.Artist.Name,
 				Disambiguation: h.Artist.Disambiguation, Type: h.Artist.Type, Known: known != nil && r != nil})
 		}
 	}

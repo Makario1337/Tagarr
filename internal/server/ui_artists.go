@@ -162,7 +162,13 @@ func extractID(s string) string {
 }
 
 func (s *Server) handleArtistImport(w http.ResponseWriter, r *http.Request) {
-	id, err := s.Svc.ImportArtist(r.Context(), extractID(r.PostFormValue("id")))
+	var id string
+	var err error
+	if prov := r.PostFormValue("provider"); prov != "" && prov != "musicbrainz" {
+		id, err = s.Svc.ImportProviderArtist(r.Context(), prov, r.PostFormValue("pid"))
+	} else {
+		id, err = s.Svc.ImportArtist(r.Context(), extractID(r.PostFormValue("id")))
+	}
 	if err != nil {
 		if r.Header.Get("HX-Request") == "true" {
 			s.fragmentError(w, err)
