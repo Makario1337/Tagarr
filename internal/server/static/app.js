@@ -76,6 +76,17 @@
     if (msg && !window.confirm(msg)) e.preventDefault();
   }, true);
 
+  // "Add track" reveals the next empty row of its track list.
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button.add-track");
+    if (!b) return;
+    var form = b.closest("form"), row = form && form.querySelector("tr.new-row[hidden]");
+    if (!row) return;
+    row.hidden = false;
+    row.querySelector("input[name=title]").focus();
+    if (!form.querySelector("tr.new-row[hidden]")) b.hidden = true;
+  });
+
   // Click a URL to copy it.
   document.addEventListener("click", function (e) {
     var c = e.target.closest && e.target.closest("code.copy");

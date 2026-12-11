@@ -136,6 +136,10 @@ func TestEditorFlows(t *testing.T) {
 	if !strings.Contains(body, "Demo One") || !strings.Contains(body, "4:01") {
 		t.Fatal("album editor lacks tracks")
 	}
+	// Empty rows for new tracks stay hidden until "Add track" reveals them.
+	if !strings.Contains(body, `<tr class="new-row" hidden>`) || !strings.Contains(body, `class="link add-track"`) {
+		t.Error("album editor shows empty track rows")
+	}
 	found := false
 	for _, a := range *lidarrArtist(t, s, portisheadID).Albums {
 		found = found || a.ID == albumID

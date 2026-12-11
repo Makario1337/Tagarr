@@ -785,7 +785,8 @@ func releaseViews(ed *service.AlbumEdit, csrf string) []*releaseView {
 				Duration: service.FormatDuration(t.DurationMs), Medium: t.MediumNumber})
 		}
 		n := len(v.Rows)
-		for i := 0; i < 3; i++ {
+		// Hidden empty rows that "Add track" reveals one at a time.
+		for i := 0; i < 10; i++ {
 			v.Rows = append(v.Rows, trackRow{Index: n + i, Medium: 1})
 		}
 		out = append(out, v)

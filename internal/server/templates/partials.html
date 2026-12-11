@@ -204,7 +204,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
       <thead><tr><th title="Order">#</th><th>Disc</th><th>Number</th><th>Title</th><th>Length</th><th>Remove</th></tr></thead>
       <tbody>
       {{range .Rows}}
-        <tr>
+        <tr{{if not .ID}} class="new-row" hidden{{end}}>
           <td><input type="hidden" name="index" value="{{.Index}}"><input type="hidden" name="id" value="{{.ID}}">
               <input class="num" name="order" value="{{inc .Index}}" inputmode="numeric" aria-label="Order"></td>
           <td><input class="num" name="medium" value="{{.Medium}}" inputmode="numeric" aria-label="Disc"></td>
@@ -216,6 +216,7 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
       {{end}}
       </tbody>
     </table>
+    <button type="button" class="link add-track">+ Add track</button>
     <div class="field-actions">
       <small class="muted">Change the order numbers to reorder; empty rows are ignored. Saving stores this album's whole track list as an
       override: it then no longer follows upstream changes until you reset it. Lidarr shows the tracks of the release it has selected for
