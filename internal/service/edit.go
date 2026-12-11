@@ -98,8 +98,12 @@ func (s *Service) ArtistEditor(ctx context.Context, id string) (*ArtistEdit, err
 	if err != nil {
 		return nil, err
 	}
+	base, err := s.withoutMerged(ctx, merged.Albums)
+	if err != nil {
+		return nil, err
+	}
 	albumIDs := []string{}
-	for _, al := range merged.Albums {
+	for _, al := range base {
 		albumIDs = append(albumIDs, al.ID)
 	}
 	for _, al := range extra {
@@ -109,7 +113,7 @@ func (s *Service) ArtistEditor(ctx context.Context, id string) (*ArtistEdit, err
 	if err != nil {
 		return nil, err
 	}
-	ed.Discography = merge.Discography(merged.Albums, extra, ed.Overrides, albumOv)
+	ed.Discography = merge.Discography(base, extra, ed.Overrides, albumOv)
 	return ed, nil
 }
 

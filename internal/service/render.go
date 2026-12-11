@@ -96,23 +96,9 @@ func (s *Service) Discography(ctx context.Context, artistID string, merged *mode
 		}
 		extra = append(extra, merge.Summary(&al))
 	}
-	// Albums merged into another one (duplicates) are served as that one.
-	listed := make([]string, len(merged.Albums))
-	for i, al := range merged.Albums {
-		listed[i] = al.ID
-	}
-	aliased, err := s.Store.Aliased(ctx, store.Album, listed)
+	base, err := s.withoutMerged(ctx, merged.Albums)
 	if err != nil {
 		return nil, err
-	}
-	base := merged.Albums
-	if len(aliased) > 0 {
-		base = make([]model.AlbumSummary, 0, len(merged.Albums))
-		for _, al := range merged.Albums {
-			if aliased[al.ID] == "" {
-				base = append(base, al)
-			}
-		}
 	}
 	albumIDs := make([]string, 0, len(base)+len(extra))
 	for _, al := range base {
@@ -367,6 +353,26 @@ func (s *Service) OverridesMany(ctx context.Context, t string, idList []string) 
 	out := make(map[string]merge.Overrides, len(m))
 	for k, v := range m {
 		out[k] = merge.Overrides(v)
+	}
+	return out, nil
+}
+
+// withoutMerged drops albums merged into another one (duplicates, matched provider albums): they are served as that
+// one, which the list has too.
+func (s *Service) withoutMerged(ctx context.Context, albums []model.AlbumSummary) ([]model.AlbumSummary, error) {
+	listed := make([]string, len(albums))
+	for i, al := range albums {
+		listed[i] = al.ID
+	}
+	aliased, err := s.Store.Aliased(ctx, store.Album, listed)
+	if err != nil || len(aliased) == 0 {
+		return albums, err
+	}
+	out := make([]model.AlbumSummary, 0, len(albums))
+	for _, al := range albums {
+		if aliased[al.ID] == "" {
+			out = append(out, al)
+		}
 	}
 	return out, nil
 }

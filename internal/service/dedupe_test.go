@@ -53,6 +53,16 @@ func TestDuplicateAlbumsAreServedOnce(t *testing.T) {
 	if got := albumTitles(artistRes(t, svc, artistMBID)); got != "Dummy|Roseland NYC Live" {
 		t.Errorf("after refresh: %s", got)
 	}
+	// The artist page lists it once too.
+	ed, err := svc.ArtistEditor(ctx, artistMBID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range ed.Discography {
+		if d.ID == dupMBID {
+			t.Error("artist page lists the duplicate")
+		}
+	}
 }
 
 func TestDuplicateKeepsTheAlbumLidarrHas(t *testing.T) {
