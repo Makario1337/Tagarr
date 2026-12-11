@@ -1,0 +1,171 @@
+// Browser test of the web UI over raw CDP (Node 22+, no dependencies). It creates the admin account, so run it
+// against a fresh, throwaway instance, never one you use:
+//   docker run -d --rm --name tagarr-uitest -p 127.0.0.1:8690:8689 tagarr:local
+//   docker run -d --rm --name tagarr-chrome --network host chromedp/headless-shell
+//   mkdir -p /tmp/shots && node scripts/uitest.mjs /tmp/shots      (BASE=http://... to change the target)
+import { writeFileSync } from "node:fs";
+
+const BASE = process.env.BASE || "http://localhost:8690";
+const OUT = process.argv[2] || ".";
+const results = [];
+const check = (name, ok, extra = "") => { results.push({ name, ok, extra }); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  — " + extra : ""}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const target = await (await fetch("http://127.0.0.1:9222/json/new?about:blank", { method: "PUT" })).json();
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+let seq = 0;
+const pending = new Map();
+const events = [];
+const errors = [];
+ws.addEventListener("message", (m) => {
+  const msg = JSON.parse(m.data);
+  if (msg.id && pending.has(msg.id)) {
+    const { res, rej } = pending.get(msg.id);
+    pending.delete(msg.id);
+    msg.error ? rej(new Error(JSON.stringify(msg.error))) : res(msg.result);
+  } else if (msg.method) {
+    events.push(msg);
+    if ((msg.method === "Log.entryAdded" && msg.params.entry.level === "error") ||
+        (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") || msg.method === "Runtime.exceptionThrown") errors.push(msg);
+  }
+});
+const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
+const ev = async (expr) => {
+  const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  return r.result.value;
+};
+const waitFor = async (expr, ms = 10000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { try { if (await ev(expr)) return true; } catch {} await sleep(100); }
+  return false;
+};
+const loaded = () => new Promise((r) => { const t = setInterval(() => { const i = events.findIndex((e) => e.method === "Page.loadEventFired"); if (i >= 0) { events.splice(i, 1); clearInterval(t); r(); } }, 50); });
+const nav = async (url) => { events.splice(0); const l = loaded(); await send("Page.navigate", { url }); await l; await sleep(300); };
+const clickAndLoad = async (expr) => { const l = loaded(); await ev(expr); await l; await sleep(300); };
+const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(`${OUT}/${name}.png`, Buffer.from(r.data, "base64")); };
+const order = () => ev(`[...document.querySelectorAll("#provider-list > li")].map(li => li.dataset.name).join(",")`);
+
+await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable"); await send("Network.enable");
+await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+// CSP violations reach the page as events; record them (CDP-injected code isn't subject to the page's CSP).
+await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__csp=[];document.addEventListener("securitypolicyviolation",e=>window.__csp.push(e.violatedDirective+" "+e.blockedURI+" "+(e.sourceFile||"")+":"+e.lineNumber));` });
+const allCSP = [];
+const collectCSP = async () => { try { allCSP.push(...(await ev("window.__csp || []"))); } catch {} };
+
+// 1. First-run setup.
+await nav(BASE + "/");
+check("unauthenticated visit lands on setup", (await ev("location.pathname")) === "/setup");
+await collectCSP();
+await clickAndLoad(`(() => { const f = document.querySelector("form[action='/setup']");
+  f.username.value = "admin"; f.password.value = "browser-pass-1"; f.confirm.value = "browser-pass-1"; f.requestSubmit(); })()`);
+check("setup creates admin and opens dashboard", (await ev("location.pathname")) === "/" && (await ev(`document.querySelector("h1").textContent`)) === "Dashboard");
+check("htmx loaded with eval disabled", await ev(`!!window.htmx && htmx.config.allowEval === false && htmx.config.includeIndicatorStyles === false`), await ev(`window.htmx ? htmx.version : "missing"`));
+
+// 2. Dashboard polling.
+const polls = () => events.filter((e) => e.method === "Network.requestWillBeSent" && e.params.request.url.endsWith("/partials/requests")).length;
+const p0 = polls();
+await sleep(11000);
+check("dashboard polls recent requests every 10 s", polls() > p0, `${polls() - p0} poll(s) in 11 s`);
+check("poll carries CSRF header", events.some((e) => e.method === "Network.requestWillBeSent" && e.params.request.url.endsWith("/partials/requests") && e.params.request.headers["X-CSRF-Token"]));
+await collectCSP();
+await shot("dashboard-light");
+
+// 3. Sources: arrows.
+await nav(BASE + "/sources");
+const o0 = await order();
+console.log("initial order:", o0);
+await ev(`document.querySelector("#provider-musicbrainz button[title='Move down']").click()`);
+const ok1 = await waitFor(`[...document.querySelectorAll("#provider-list > li")][1]?.dataset.name === "musicbrainz"`);
+check("down arrow swaps the list in place", ok1, await order());
+await ev(`document.querySelector("#provider-musicbrainz button[title='Move up']").click()`);
+check("up arrow restores the order", await waitFor(`document.querySelector("#provider-list > li").dataset.name === "musicbrainz"`), await order());
+check("first card's up arrow is disabled", await ev(`document.querySelector("#provider-list > li button[title='Move up']").disabled`));
+
+// 4. Save in place.
+await ev(`(() => { const f = document.querySelector("#provider-musicbrainz form"); f.contact.value = "tagarr-browser-test"; f.querySelector("button[type=submit]").click(); })()`);
+check("Save shows 'Saved.' in the card", await waitFor(`document.querySelector("#provider-musicbrainz")?.textContent.includes("Saved.")`), "");
+check("Save stayed on the page (HTMX swap, no navigation)", (await ev("location.pathname")) === "/sources");
+
+// 5. Test connection.
+await ev(`document.querySelector("#provider-musicbrainz button[hx-post$='/test']").click()`);
+const tested = await waitFor(`document.querySelector("#test-musicbrainz")?.textContent.trim().length > 0`, 25000);
+check("Test connection shows a result", tested, tested ? await ev(`document.querySelector("#test-musicbrainz").textContent.trim()`) : "no result");
+await ev(`document.querySelector("#provider-deezer button[hx-post$='/test']").click()`);
+await waitFor(`document.querySelector("#test-deezer")?.textContent.trim().length > 0`);
+check("Test on a later-phase provider explains itself", (await ev(`document.querySelector("#test-deezer").textContent`)).includes("later phase"));
+
+// 6. Drag and drop with real mouse events: deezer's handle onto the top card.
+const box = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return {x: r.x + r.width/2, y: r.y + r.height/2, top: r.y}; })()`);
+await ev(`document.querySelector("#provider-deezer").scrollIntoView({block: "center"})`);
+await sleep(200);
+let h = await box("#provider-deezer .handle");
+const mouse = (type, x, y) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+await send("Input.setInterceptDrags", { enabled: false }).catch(() => {});
+await mouse("mousePressed", h.x, h.y);
+for (let i = 1; i <= 5; i++) await mouse("mouseMoved", h.x, h.y - i * 10);
+await ev(`window.scrollTo(0, 0)`);
+await sleep(100);
+const topCard = await box("#provider-list > li:first-child");
+for (let i = 0; i <= 10; i++) await mouse("mouseMoved", topCard.x, topCard.top + 10 + i);
+await mouse("mouseReleased", topCard.x, topCard.top + 12);
+let dragged = await waitFor(`document.querySelector("#provider-list > li").dataset.name === "deezer"`, 4000);
+let how = "real mouse drag";
+if (!dragged) {
+  // Headless Chrome may not start native drags from synthesized input; fall back to synthetic drag events,
+  // which still exercise app.js's handlers and the htmx.ajax POST.
+  how = "synthetic DragEvents (native drag not started by headless input)";
+  await ev(`(() => {
+    const li = document.querySelector("#provider-deezer"), top = document.querySelector("#provider-list > li");
+    const dt = new DataTransfer(), r = top.getBoundingClientRect();
+    li.querySelector(".handle").dispatchEvent(new MouseEvent("mousedown", {bubbles: true}));
+    li.dispatchEvent(new DragEvent("dragstart", {bubbles: true, dataTransfer: dt}));
+    top.dispatchEvent(new DragEvent("dragover", {bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + 2}));
+    li.dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: dt}));
+    li.dispatchEvent(new DragEvent("dragend", {bubbles: true, dataTransfer: dt}));
+  })()`);
+  dragged = await waitFor(`document.querySelector("#provider-list > li").dataset.name === "deezer"`, 4000);
+}
+await sleep(1000);
+const afterDrag = await order();
+await nav(BASE + "/sources");
+const afterReload = await order();
+check("drag reorder persists across reload", dragged && afterReload.startsWith("deezer,") && afterReload === afterDrag, `${how}; after reload: ${afterReload}`);
+check("dragging doesn't leave draggable on cards", !(await ev(`!!document.querySelector(".provider[draggable]")`)));
+
+// Restore the original order (as the drag handler does: POST the full order).
+await ev(`htmx.ajax("POST", "/sources/order", {target: "#provider-list", swap: "outerHTML", values: {names: ${JSON.stringify(o0.split(","))}}})`);
+check("order restored", await waitFor(`[...document.querySelectorAll("#provider-list > li")].map(li => li.dataset.name).join(",") === ${JSON.stringify(o0)}`), await order());
+await collectCSP();
+await shot("sources-light");
+
+// 7. Dark mode.
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+await sleep(300);
+check("dark mode applies dark background", await ev(`getComputedStyle(document.body).backgroundColor === "rgb(21, 24, 27)"`), await ev(`getComputedStyle(document.body).backgroundColor`));
+await shot("sources-dark");
+await nav(BASE + "/settings");
+await shot("settings-dark");
+await nav(BASE + "/");
+await shot("dashboard-dark");
+await collectCSP();
+
+// 8. Logout.
+await clickAndLoad(`document.querySelector("form.logout button").click()`);
+check("logout returns to login", (await ev("location.pathname")) === "/login");
+await nav(BASE + "/settings");
+check("after logout, pages require login again", (await ev("location.pathname")) === "/login");
+await collectCSP();
+await shot("login-dark");
+
+// Console/CSP.
+const errs = errors;
+check("no CSP violations", allCSP.length === 0, allCSP.join(" | "));
+check("no console errors or exceptions", errs.length === 0, errs.map((e) => JSON.stringify(e.params).slice(0, 200)).join(" | "));
+
+await fetch(`http://127.0.0.1:9222/json/close/${target.id}`);
+ws.close();
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);
