@@ -31,15 +31,5 @@
 <h2 class="section-title">Releases and tracks</h2>
 {{range .Data.Releases}}{{template "release" .}}{{else}}<p class="muted">No releases.</p>{{end}}
 
-{{if $ed.Manual}}
-<section class="card danger-zone">
-  <h2>Delete</h2>
-  <form method="post" action="/albums/{{$ed.Entity.ID}}/delete" data-confirm="Delete this manual album?">
-    <input type="hidden" name="_csrf" value="{{.CSRF}}">
-    <button type="submit" class="danger" {{if $ed.Entity.InLibrary}}disabled title="Lidarr has this album"{{end}}>Delete album</button>
-  </form>
-  {{if $ed.Entity.InLibrary}}<p class="muted small">Lidarr has this album, so it can't be deleted (its ID would stop answering and Lidarr's
-  refreshes would fail). Hide it on the artist page instead: Lidarr then removes it.</p>{{end}}
-</section>
-{{end}}
+{{template "delete-entity" .Data.Delete}}
 {{end}}

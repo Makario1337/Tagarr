@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -357,7 +358,7 @@ func TestManualArtistAlbumAndLink(t *testing.T) {
 	}
 
 	// Lidarr has it now (in_library): deleting is refused.
-	if err := svc.DeleteManual(ctx, store.Artist, mid); !errors.Is(err, ErrConflict) {
+	if _, err := svc.Delete(ctx, store.Artist, mid, nil, false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("delete in-library artist: %v", err)
 	}
 
@@ -428,18 +429,92 @@ func TestDeleteManual(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteManual(ctx, store.Album, alID); err != nil {
-		t.Fatal(err)
+	if res, err := svc.Delete(ctx, store.Album, alID, nil, false); err != nil || res.Hidden || res.InLidarr {
+		t.Fatal(res, err)
 	}
-	if err := svc.DeleteManual(ctx, store.Artist, mid); err != nil {
+	if _, err := svc.Delete(ctx, store.Artist, mid, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if e, _ := svc.Store.GetEntity(ctx, store.Artist, mid); e != nil {
 		t.Fatal("not deleted")
 	}
+}
+
+// fakeLidarr records deletions; failing makes every call fail.
+type fakeLidarr struct {
+	artists, albums map[string]int // foreign ID → Lidarr ID
+	deleted         []string
+	failing         bool
+}
+
+func (f *fakeLidarr) find(m map[string]int, ids []string) (int, error) {
+	if f.failing {
+		return 0, errors.New("connection refused")
+	}
+	for _, id := range ids {
+		if n := m[id]; n > 0 {
+			return n, nil
+		}
+	}
+	return 0, nil
+}
+func (f *fakeLidarr) FindArtist(_ context.Context, ids ...string) (int, error) {
+	return f.find(f.artists, ids)
+}
+func (f *fakeLidarr) FindAlbum(_ context.Context, ids ...string) (int, error) {
+	return f.find(f.albums, ids)
+}
+func (f *fakeLidarr) DeleteArtist(_ context.Context, id int, files bool) error {
+	f.deleted = append(f.deleted, fmt.Sprintf("artist %d files=%v", id, files))
+	return nil
+}
+func (f *fakeLidarr) DeleteAlbum(_ context.Context, id int, files bool) error {
+	f.deleted = append(f.deleted, fmt.Sprintf("album %d files=%v", id, files))
+	return nil
+}
+
+func TestDeleteGoesThroughLidarr(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newSvc(t)
 	artistRes(t, svc, artistMBID)
-	if err := svc.DeleteManual(ctx, store.Artist, artistMBID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("deleting upstream artist: %v", err)
+	albumRes(t, svc, albumMBID)
+	for _, e := range [][2]string{{store.Artist, artistMBID}, {store.Album, albumMBID}} {
+		_ = svc.Store.TouchRequested(ctx, e[0], e[1])
+	}
+	// Without a connection, what Lidarr has can't be deleted.
+	if _, err := svc.Delete(ctx, store.Artist, artistMBID, nil, false); !errors.Is(err, ErrConflict) {
+		t.Fatalf("in-library artist without Lidarr: %v", err)
+	}
+	// Lidarr unreachable: nothing happens here either.
+	lid := &fakeLidarr{artists: map[string]int{artistMBID: 7}, albums: map[string]int{albumMBID: 42}, failing: true}
+	if _, err := svc.Delete(ctx, store.Album, albumMBID, lid, false); err == nil {
+		t.Fatal("deleted although Lidarr failed")
+	}
+	if !strings.Contains(albumTitles(artistRes(t, svc, artistMBID)), "Dummy") {
+		t.Fatal("album hidden although Lidarr failed")
+	}
+	lid.failing = false
+
+	// An upstream album: deleted in Lidarr, hidden here (MusicBrainz still lists it).
+	res, err := svc.Delete(ctx, store.Album, albumMBID, lid, true)
+	if err != nil || !res.Hidden || !res.InLidarr {
+		t.Fatal(res, err)
+	}
+	if got := albumTitles(artistRes(t, svc, artistMBID)); strings.Contains(got, "Dummy") {
+		t.Errorf("deleted album still served: %s", got)
+	}
+	// The artist: deleted in Lidarr, then here with its albums.
+	res, err = svc.Delete(ctx, store.Artist, artistMBID, lid, false)
+	if err != nil || !res.InLidarr {
+		t.Fatal(res, err)
+	}
+	if got := strings.Join(lid.deleted, "; "); got != "album 42 files=true; artist 7 files=false" {
+		t.Errorf("Lidarr calls: %s", got)
+	}
+	for _, e := range [][2]string{{store.Artist, artistMBID}, {store.Album, albumMBID}} {
+		if ent, _ := svc.Store.GetEntity(ctx, e[0], e[1]); ent != nil {
+			t.Errorf("%s %s left", e[0], e[1])
+		}
 	}
 }
 

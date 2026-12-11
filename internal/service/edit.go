@@ -581,54 +581,118 @@ func (s *Service) SetTypeFilters(ctx context.Context, artistID string, primary, 
 	return s.afterEdit(ctx, store.Artist, a.ID)
 }
 
-// DeleteManual deletes a manual artist (with its manual albums) or a manual album. Entities Lidarr already has
-// are refused: their IDs would answer 503 forever and Lidarr's refreshes would keep failing.
-func (s *Service) DeleteManual(ctx context.Context, t, id string) error {
+// LidarrDeleter deletes entries in Lidarr (lidarrapi.Client).
+type LidarrDeleter interface {
+	FindArtist(ctx context.Context, foreignIDs ...string) (int, error)
+	FindAlbum(ctx context.Context, foreignIDs ...string) (int, error)
+	DeleteArtist(ctx context.Context, id int, deleteFiles bool) error
+	DeleteAlbum(ctx context.Context, id int, deleteFiles bool) error
+}
+
+// Deleted reports what Delete did.
+type Deleted struct {
+	InLidarr bool // it was deleted in Lidarr too
+	Hidden   bool // an upstream album: hidden (it stays in the provider's album list) rather than deleted
+}
+
+// Delete deletes an artist or album: first in Lidarr (when lid is connected and Lidarr has it, with its files if
+// deleteFiles), then in Tagarr. An artist goes with all its albums, cached data and edits. An album from a provider
+// is hidden on its artist instead, so Lidarr doesn't get it back on the next refresh; a manual album is deleted.
+// Without a Lidarr connection, entries Lidarr has fetched can't be deleted (Lidarr would keep refreshing them).
+func (s *Service) Delete(ctx context.Context, t, id string, lid LidarrDeleter, deleteFiles bool) (Deleted, error) {
+	var res Deleted
 	e, err := s.entity(ctx, t, id)
 	if err != nil {
-		return err
+		return res, err
 	}
-	if e.Origin != ids.SourceManual {
-		return conflict("only manual entries can be deleted; hide upstream albums instead")
+	if t == store.Album && e.Origin != ids.SourceManual && e.ArtistID == "" {
+		return res, conflict("this album has no artist to hide it on")
 	}
-	if e.InLibrary {
-		return conflict("Lidarr has this %s: delete it in Lidarr first, then here", t)
+	if lid == nil {
+		if e.InLibrary {
+			return res, conflict("Lidarr has this %s: connect Lidarr in Settings so Tagarr can delete it there, or delete it in Lidarr first", t)
+		}
+		if t == store.Artist {
+			albums, err := s.Store.AlbumsOfArtist(ctx, e.ID)
+			if err != nil {
+				return res, err
+			}
+			for _, aid := range albums {
+				if ae, _ := s.Store.GetEntity(ctx, store.Album, aid); ae != nil && ae.InLibrary {
+					return res, conflict("Lidarr has albums of this artist: connect Lidarr in Settings so Tagarr can delete it there, or delete the artist in Lidarr first")
+				}
+			}
+		}
+	} else {
+		foreign, err := s.Store.OldIDs(ctx, t, e.ID)
+		if err != nil {
+			return res, err
+		}
+		foreign = append([]string{e.ID}, foreign...)
+		var lidID int
+		if t == store.Artist {
+			lidID, err = lid.FindArtist(ctx, foreign...)
+		} else {
+			lidID, err = lid.FindAlbum(ctx, foreign...)
+		}
+		if err != nil {
+			return res, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		if lidID > 0 {
+			if t == store.Artist {
+				err = lid.DeleteArtist(ctx, lidID, deleteFiles)
+			} else {
+				err = lid.DeleteAlbum(ctx, lidID, deleteFiles)
+			}
+			if err != nil {
+				return res, fmt.Errorf("%w: deleting in Lidarr: %v", ErrUnavailable, err)
+			}
+			res.InLidarr = true
+			s.Log.Info("deleted in Lidarr", "type", t, "id", e.ID, "lidarr_id", lidID, "files", deleteFiles)
+		}
+	}
+
+	if t == store.Album && e.Origin != ids.SourceManual {
+		if err := s.SetAlbumHidden(ctx, e.ArtistID, e.ID, true); err != nil {
+			return res, err
+		}
+		res.Hidden = true
+		return res, s.Store.DropQueuedJobsFor(ctx, t, e.ID)
 	}
 	victims := []string{e.ID}
 	if t == store.Artist {
-		albums, err := s.Store.ManualAlbumsOfArtist(ctx, e.ID)
+		albums, err := s.Store.AlbumsOfArtist(ctx, e.ID)
 		if err != nil {
-			return err
+			return res, err
 		}
 		for _, aid := range albums {
-			if ae, _ := s.Store.GetEntity(ctx, store.Album, aid); ae != nil && ae.InLibrary {
-				return conflict("Lidarr has the album %s of this artist: delete the artist in Lidarr first", aid)
-			}
-		}
-		for _, aid := range albums {
-			if err := s.Store.DeleteOverrides(ctx, store.Album, aid); err != nil {
-				return err
-			}
-			if err := s.Store.DeleteEntity(ctx, store.Album, aid); err != nil {
-				return err
+			if err := s.deleteOne(ctx, store.Album, aid); err != nil {
+				return res, err
 			}
 		}
 	}
 	for _, v := range victims {
-		if err := s.Store.DeleteOverrides(ctx, t, v); err != nil {
-			return err
-		}
-		if err := s.Store.DeleteEntity(ctx, t, v); err != nil {
-			return err
+		if err := s.deleteOne(ctx, t, v); err != nil {
+			return res, err
 		}
 	}
-	s.Log.Info("manual entity deleted", "type", t, "id", e.ID)
+	s.Log.Info("deleted", "type", t, "id", e.ID, "origin", e.Origin)
 	if t == store.Album && e.ArtistID != "" {
 		if _, err := s.render(ctx, store.Artist, e.ArtistID); err != nil && !errors.Is(err, ErrUnavailable) {
-			return err
+			return res, err
 		}
 	}
-	return nil
+	return res, nil
+}
+
+func (s *Service) deleteOne(ctx context.Context, t, id string) error {
+	if err := s.Store.DropQueuedJobsFor(ctx, t, id); err != nil {
+		return err
+	}
+	if err := s.Store.DeleteOverrides(ctx, t, id); err != nil {
+		return err
+	}
+	return s.Store.DeleteEntity(ctx, t, id)
 }
 
 // ---------------------------------------------------------------- upstream

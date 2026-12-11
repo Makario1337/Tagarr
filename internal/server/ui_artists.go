@@ -128,7 +128,9 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 		s.fragment(w, "artist-table", data)
 		return
 	}
-	s.render(w, http.StatusOK, "artists", s.newPage(w, r, "Artists", "artists", data))
+	p := s.newPage(w, r, "Artists", "artists", data)
+	p.Flash = deleteFlash(r.URL.Query().Get("ok"))
+	s.render(w, http.StatusOK, "artists", p)
 }
 
 type providerSearchData struct {
@@ -522,6 +524,7 @@ type artistEditorData struct {
 	Fanart         string
 	Jobs           []store.Job // queued or running refreshes
 	Match          *matchData
+	Delete         *deleteData
 }
 
 // matchData is the "Providers" card: the entity's links to every enabled provider.
@@ -630,7 +633,8 @@ func (s *Server) handleArtistEditor(w http.ResponseWriter, r *http.Request) {
 	jobs, _ := s.Store.OpenJobs(r.Context(), store.Artist, ed.Entity.ID)
 	p.Data = &artistEditorData{Ed: ed, Rows: artistRows(ed, p.CSRF), Disco: s.discoData(r, ed), CSRF: p.CSRF,
 		Poster: pickImage(ed.Merged.Images, "poster", "logo", "fanart"), Fanart: pickImage(ed.Merged.Images, "fanart", "banner"), Jobs: jobs,
-		Match: s.matchData(r, store.Artist, ed.Entity.ID, p.CSRF)}
+		Match:  s.matchData(r, store.Artist, ed.Entity.ID, p.CSRF),
+		Delete: s.deleteData(r, store.Artist, &ed.Entity, p.CSRF)}
 	p.Flash = matchFlash(r.URL.Query().Get("ok"))
 	switch r.URL.Query().Get("ok") {
 	case "created":
@@ -735,12 +739,76 @@ func (s *Server) handleDelete(t string) http.HandlerFunc {
 				back = "/artists/" + e.ArtistID
 			}
 		}
-		if err := s.Svc.DeleteManual(r.Context(), t, id); err != nil {
+		res, err := s.Svc.Delete(r.Context(), t, id, s.lidarrClient(r.Context()), r.PostFormValue("delete_files") == "on")
+		if err != nil {
 			s.errorPage(w, r, err)
 			return
 		}
-		redirect(w, r, back)
+		code := "deleted-" + t
+		if res.Hidden {
+			code = "hidden-album"
+		}
+		if res.InLidarr {
+			code += "-lidarr"
+		}
+		redirect(w, r, back+"?ok="+code)
 	}
+}
+
+// deleteData fills the "delete-entity" partial.
+type deleteData struct {
+	Action, What, Confirm, Button, Blocked, CSRF string
+	Lidarr, InLibrary                            bool
+}
+
+func (s *Server) deleteData(r *http.Request, t string, e *store.Entity, csrf string) *deleteData {
+	d := &deleteData{Action: "/" + t + "s/" + e.ID + "/delete", CSRF: csrf, InLibrary: e.InLibrary,
+		Lidarr: s.lidarrClient(r.Context()) != nil}
+	where := "in Tagarr"
+	if d.Lidarr {
+		where = "in Lidarr and Tagarr"
+	}
+	switch {
+	case t == store.Artist:
+		d.What = "Deletes this artist with all its albums, fetched data and your edits."
+		d.Confirm, d.Button = "Delete this artist "+where+"?", "Delete artist"
+	case e.Origin == ids.SourceManual:
+		d.What = "Deletes this manual album."
+		d.Confirm, d.Button = "Delete this album "+where+"?", "Delete album"
+	default:
+		d.What = "The album stays in " + service.ProviderLabel(e.Origin) + "'s album list, so it is hidden on the artist instead (Show brings it back)."
+		d.Confirm, d.Button = "Delete this album "+where+"?", "Delete album"
+		if e.ArtistID == "" {
+			d.Blocked = "This album has no artist to hide it on."
+		}
+		return d
+	}
+	if !d.Lidarr && e.InLibrary {
+		d.Blocked = "Lidarr has this " + t + ": connect Lidarr in Settings to delete it from here, or delete it in Lidarr first."
+	}
+	return d
+}
+
+func deleteFlash(code string) string {
+	lidarr := strings.HasSuffix(code, "-lidarr")
+	switch strings.TrimSuffix(code, "-lidarr") {
+	case "deleted-artist":
+		if lidarr {
+			return "Artist deleted in Lidarr and in Tagarr."
+		}
+		return "Artist deleted in Tagarr (Lidarr didn't have it)."
+	case "deleted-album":
+		if lidarr {
+			return "Album deleted in Lidarr and in Tagarr."
+		}
+		return "Album deleted in Tagarr (Lidarr didn't have it)."
+	case "hidden-album":
+		if lidarr {
+			return "Album deleted in Lidarr and hidden here, so Lidarr doesn't get it back. Show it again to bring it back."
+		}
+		return "Album hidden (Lidarr didn't have it). Show it again to bring it back."
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------- album editor
@@ -773,6 +841,7 @@ type albumEditorData struct {
 	Cover    string
 	Jobs     []store.Job
 	Match    *matchData
+	Delete   *deleteData
 }
 
 func releaseViews(ed *service.AlbumEdit, csrf string) []*releaseView {
@@ -812,7 +881,8 @@ func (s *Server) handleAlbumEditor(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(w, r, title, "artists", nil)
 	jobs, _ := s.Store.OpenJobs(r.Context(), store.Album, ed.Entity.ID)
 	p.Data = &albumEditorData{Ed: ed, Rows: albumRows(ed, p.CSRF), Releases: releaseViews(ed, p.CSRF), CSRF: p.CSRF,
-		Cover: pickImage(ed.Merged.Images, "cover", "disc"), Jobs: jobs, Match: s.matchData(r, store.Album, ed.Entity.ID, p.CSRF)}
+		Cover: pickImage(ed.Merged.Images, "cover", "disc"), Jobs: jobs, Match: s.matchData(r, store.Album, ed.Entity.ID, p.CSRF),
+		Delete: s.deleteData(r, store.Album, &ed.Entity, p.CSRF)}
 	p.Flash = matchFlash(r.URL.Query().Get("ok"))
 	switch r.URL.Query().Get("ok") {
 	case "created":
@@ -939,6 +1009,9 @@ func mbURL(t, id string) string {
 // ---------------------------------------------------------------- provider matches
 
 func matchFlash(code string) string {
+	if f := deleteFlash(code); f != "" {
+		return f
+	}
 	switch code {
 	case "matched":
 		return "Linked. The provider's data is fetched in the background; refresh this page in a moment."

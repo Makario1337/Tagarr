@@ -387,3 +387,9 @@ func (s *Store) QueuedJobsWithReason(ctx context.Context, reason string) (int, e
 	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running') AND reason = ?`, reason).Scan(&n)
 	return n, err
 }
+
+// DropQueuedJobsFor removes the queued jobs of an entity (e.g. one being deleted, which a refresh would fetch again).
+func (s *Store) DropQueuedJobsFor(ctx context.Context, entityType, id string) error {
+	_, err := s.q.ExecContext(ctx, `DELETE FROM jobs WHERE state = 'queued' AND entity_type = ? AND entity_id = ?`, entityType, id)
+	return err
+}

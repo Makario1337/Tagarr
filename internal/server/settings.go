@@ -15,6 +15,8 @@ const (
 	keyMetadataAuth   = "metadata_auth"    // open | lan | key
 	keyMetadataAPIKey = "metadata_api_key" // hex
 	keyLogLevel       = "log_level"
+	keyLidarrURL      = "lidarr_url"     // Lidarr's own address, for deleting there
+	keyLidarrKey      = "lidarr_api_key" // Lidarr's API key
 )
 
 // Metadata API access modes.

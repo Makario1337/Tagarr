@@ -117,9 +117,19 @@ Manual albums keep their IDs. Both cases were verified with Lidarr 3.1.
 
 ### Deleting
 
-Only manual artists and albums can be deleted, and only while Lidarr doesn't have them (Tagarr notices when Lidarr
-fetches an entry). Once Lidarr has it, deleting it in Tagarr would leave Lidarr refreshing an ID that never answers
-again: delete the artist in Lidarr first, or hide the album instead. Upstream albums are hidden, not deleted.
+Connect Lidarr under **Settings → Lidarr** (its URL as Tagarr reaches it, e.g. `http://lidarr:8686`, and its API key
+from Lidarr's *Settings → General → Security*). Then *Delete* on an artist or album page deletes it in Lidarr first,
+through Lidarr's API, and only then in Tagarr; if Lidarr can't be reached, nothing is deleted. The confirm form has
+an *also delete its files in Lidarr* checkbox, off by default. Lidarr adds no import-list exclusion.
+
+- An **artist** is deleted with all its albums, the fetched data and your edits. If Lidarr asks for it again later,
+  it is fetched anew.
+- A **manual album** is deleted.
+- An album from **MusicBrainz or another provider** is still in that provider's album list, so it is hidden on its
+  artist instead (the same as *Hide*): Lidarr doesn't get it back on its next refresh. *Show* brings it back.
+
+Without a Lidarr connection, entries Lidarr has fetched can't be deleted (Lidarr would keep refreshing an ID that no
+longer answers): delete them in Lidarr first.
 
 Forgot the password? Remove the accounts; the next visit shows the first-run setup again:
 
@@ -264,8 +274,9 @@ gh release create v1.0.1 --generate-notes
 
 - Album IDs that MusicBrainz merged are not reported as `oldids` for albums (MusicBrainz' API doesn't expose them);
   Lidarr re-matches such albums by itself.
-- A manual album or artist that Lidarr has fetched can't be deleted in Tagarr (see *Deleting*).
-- Provider credentials are stored unencrypted in the SQLite database in `/config`: protect and back up that
+- Without a Lidarr connection, an artist or manual album that Lidarr has fetched can't be deleted in Tagarr (see
+  *Deleting*).
+- Provider credentials and Lidarr's API key are stored unencrypted in the SQLite database in `/config`: protect and back up that
   directory accordingly.
 - Login rate limiting also counts failures per username: someone who can reach the login page can lock the admin
   out for up to 15 minutes. Keep the web UI on your LAN or behind a reverse proxy with its own protection.

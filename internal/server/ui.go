@@ -272,6 +272,7 @@ func (s *Server) uiRoutes(r chi.Router) {
 		r.Post("/settings/apikey", s.handleSettingsAPIKey)
 		r.Post("/settings/loglevel", s.handleSettingsLogLevel)
 		r.Post("/settings/cache", s.handleSettingsCache)
+		r.Post("/settings/lidarr", s.handleSettingsLidarr)
 	})
 }
 
@@ -502,6 +503,8 @@ type settingsData struct {
 	LogLevel    string
 	SearchCache int
 	Username    string
+	LidarrURL   string
+	LidarrKey   bool // an API key is stored
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) *page {
@@ -512,6 +515,8 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) *page {
 	}
 	data := &settingsData{URLs: s.metadataURLs(r), ModeLocked: s.Opts.EnvAuthMode != "", KeyLocked: s.Opts.EnvAPIKey != "",
 		LogLevel: lvl, SearchCache: st.SearchCacheEntries}
+	data.LidarrURL = s.Store.SettingOr(r.Context(), keyLidarrURL, "")
+	data.LidarrKey = s.Store.SettingOr(r.Context(), keyLidarrKey, "") != ""
 	p := s.newPage(w, r, "Settings", "settings", data)
 	data.Username = p.User.Username
 	switch r.URL.Query().Get("ok") {
@@ -525,6 +530,10 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) *page {
 		p.Flash = "Log level changed."
 	case "cache":
 		p.Flash = "Search cache and remembered not-found answers cleared."
+	case "lidarr":
+		p.Flash = "Lidarr connection saved and tested: " + r.URL.Query().Get("v") + "."
+	case "lidarr-off":
+		p.Flash = "Lidarr disconnected."
 	}
 	return p
 }

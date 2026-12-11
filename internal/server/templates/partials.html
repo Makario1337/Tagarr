@@ -431,3 +431,16 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
   {{end}}
 </section>
 {{end}}
+
+{{define "delete-entity"}}
+<section class="card danger-zone">
+  <h2>Delete</h2>
+  <p class="muted">{{.What}}{{if .Lidarr}} Lidarr is asked to delete it first{{if .InLibrary}} (it has it){{end}}; if that fails, nothing is deleted here.{{end}}</p>
+  {{if .Blocked}}<p class="muted small">{{.Blocked}}</p>{{end}}
+  <form method="post" action="{{.Action}}" data-confirm="{{.Confirm}}" class="inline">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    {{if .Lidarr}}<label class="check"><input type="checkbox" name="delete_files"> also delete its files in Lidarr</label>{{end}}
+    <button type="submit" class="danger" {{if .Blocked}}disabled{{end}}>{{.Button}}</button>
+  </form>
+</section>
+{{end}}

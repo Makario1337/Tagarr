@@ -65,13 +65,6 @@
     <button type="submit">Link</button>
   </form>
 </section>
-<section class="card danger-zone">
-  <h2>Delete</h2>
-  <p class="muted">Deletes this manual artist and its manual albums. Only possible while Lidarr doesn't have it: remove it in Lidarr first.</p>
-  <form method="post" action="/artists/{{$ed.Entity.ID}}/delete" data-confirm="Delete this artist and its manual albums?">
-    <input type="hidden" name="_csrf" value="{{.CSRF}}">
-    <button type="submit" class="danger" {{if $ed.Entity.InLibrary}}disabled title="Lidarr has this artist"{{end}}>Delete artist</button>
-  </form>
-</section>
 {{end}}
+{{template "delete-entity" .Data.Delete}}
 {{end}}

@@ -1,5 +1,5 @@
 {{define "content"}}
-<header class="page-head"><div><h1>Settings</h1><p class="muted">Access to the metadata API, your account, logging and caches. Refresh settings are on the <a href="/jobs">Jobs</a> page.</p></div></header>
+<header class="page-head"><div><h1>Settings</h1><p class="muted">Access to the metadata API, the connection to Lidarr, your account, logging and caches. Refresh settings are on the <a href="/jobs">Jobs</a> page.</p></div></header>
 
 <section class="card">
   <h2>Lidarr metadata API</h2>
@@ -22,6 +22,19 @@
     <label>API key <input readonly value="{{.Data.URLs.Key}}" class="mono" size="34"></label>
     {{if .Data.KeyLocked}}<span class="muted">Set by <code>TAGARR_METADATA_API_KEY</code>.</span>
     {{else}}<button type="submit" class="danger">Generate new key</button>{{end}}
+  </form>
+</section>
+
+<section class="card">
+  <h2>Lidarr</h2>
+  <p class="muted">Lidarr's own address and API key (Lidarr: Settings → General → Security). With them, deleting an artist or
+  album in Tagarr deletes it in Lidarr first. The key is stored unencrypted in Tagarr's database.</p>
+  <form method="post" action="/settings/lidarr" class="grid2">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Lidarr URL <input name="url" value="{{.Data.LidarrURL}}" placeholder="http://lidarr:8686" required></label>
+    <label>API key <input type="password" name="api_key" autocomplete="off" {{if .Data.LidarrKey}}placeholder="stored: leave empty to keep"{{else}}required{{end}}></label>
+    <div><button type="submit">Save and test</button>
+    {{if .Data.LidarrURL}}<button type="submit" name="disconnect" value="1" class="link" formnovalidate>Disconnect</button>{{end}}</div>
   </form>
 </section>
 
