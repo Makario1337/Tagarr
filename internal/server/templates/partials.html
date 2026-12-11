@@ -90,3 +90,192 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
 {{end}}
 
 {{define "test-result"}}<span class="badge {{if .OK}}ok{{else}}bad{{end}}">{{.Msg}}</span>{{end}}
+
+{{define "toast"}}<p class="flash bad" role="alert">{{.}}</p>{{end}}
+
+{{define "source-badge"}}{{if eq . "override"}}<span class="badge edit" title="Your override">edited</span>{{else if eq . ""}}<span class="badge muted">empty</span>{{else}}<span class="badge src" title="From {{.}}">{{.}}</span>{{end}}{{end}}
+
+{{define "field-row"}}
+<div class="field" id="field-{{.Field}}">
+  <form hx-post="{{.Base}}/field/{{.Field}}" hx-target="#field-{{.Field}}" hx-swap="outerHTML" method="post" action="{{.Base}}/field/{{.Field}}">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <div class="field-head">
+      <label class="field-label" for="in-{{.Field}}">{{.Label}}</label>
+      {{template "source-badge" .Source}}
+      {{if .Saved}}<span class="badge ok">saved</span>{{end}}
+    </div>
+    {{if .Error}}<p class="flash bad" role="alert">{{.Error}}</p>{{end}}
+    {{if eq .Kind "textarea"}}
+      <textarea id="in-{{.Field}}" name="value" rows="5">{{.Value}}</textarea>
+    {{else if eq .Kind "list"}}
+      <textarea id="in-{{.Field}}" name="value" rows="3">{{.Lines}}</textarea>
+    {{else if eq .Kind "links"}}
+      <textarea id="in-{{.Field}}" name="value" rows="4" class="mono">{{.Lines}}</textarea>
+    {{else if eq .Kind "select"}}
+      <select id="in-{{.Field}}" name="value">
+        {{$v := .Value}}{{if eq $v ""}}<option value="" selected>—</option>{{end}}
+        {{range .Options}}<option {{if eq . $v}}selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    {{else if eq .Kind "suggest"}}
+      <input id="in-{{.Field}}" name="value" value="{{.Value}}" list="dl-{{.Field}}">
+      <datalist id="dl-{{.Field}}">{{range .Options}}<option value="{{.}}">{{end}}</datalist>
+    {{else if eq .Kind "types"}}
+      <div class="checks" id="in-{{.Field}}">{{$c := .Checked}}{{range .Options}}
+        <label class="check"><input type="checkbox" name="value" value="{{.}}" {{if index $c .}}checked{{end}}> {{.}}</label>{{end}}
+      </div>
+    {{else if eq .Kind "images"}}
+      <div class="images" id="in-{{.Field}}">
+      {{$f := .}}{{range $i, $im := .Images}}
+        <div class="image-row">
+          <select name="image_type" aria-label="Image type">
+            {{range $f.ImageTypes}}<option {{if eq . $im.Type}}selected{{end}}>{{.}}</option>{{end}}
+          </select>
+          <input name="image_url" value="{{$im.URL}}" placeholder="https://…" data-preview="prev-{{$f.Field}}-{{$i}}" aria-label="Image URL">
+          <img id="prev-{{$f.Field}}-{{$i}}" class="preview{{if not $im.URL}} empty{{end}}" alt="" referrerpolicy="no-referrer" {{if $im.URL}}src="{{$im.URL}}"{{end}}>
+          {{if $im.Source}}<small class="muted">{{$im.Source}}</small>{{end}}
+        </div>
+      {{end}}
+      </div>
+    {{else}}
+      <input id="in-{{.Field}}" name="value" value="{{.Value}}" {{if eq .Kind "date"}}placeholder="YYYY-MM-DD"{{end}}>
+    {{end}}
+    <div class="field-actions">
+      {{if .Help}}<small class="muted">{{.Help}}</small>{{end}}
+      <span class="spacer"></span>
+      {{if .CanReset}}<button type="button" class="link" hx-post="{{.Base}}/field/{{.Field}}/reset" hx-target="#field-{{.Field}}" hx-swap="outerHTML">{{.ResetLabel}}</button>{{end}}
+      <button type="submit">Save</button>
+    </div>
+  </form>
+</div>
+{{end}}
+
+{{define "discography"}}
+<div id="discography">
+  <form class="filters" hx-post="/artists/{{.ArtistID}}/filters" hx-target="#discography" hx-swap="outerHTML" method="post" action="/artists/{{.ArtistID}}/filters">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <fieldset><legend>Exclude primary types</legend>{{$ex := .ExPrimary}}
+      {{range .PrimaryTypes}}<label class="check"><input type="checkbox" name="primary" value="{{.}}" {{if index $ex .}}checked{{end}}> {{.}}</label>{{end}}
+    </fieldset>
+    <fieldset><legend>Exclude secondary types</legend>{{$ex2 := .ExSecondary}}
+      {{range .SecondaryTypes}}<label class="check"><input type="checkbox" name="secondary" value="{{.}}" {{if index $ex2 .}}checked{{end}}> {{.}}</label>{{end}}
+    </fieldset>
+    <button type="submit">Apply filters</button>
+  </form>
+  <p class="muted small">{{.Served}} of {{len .Entries}} albums are served to Lidarr. Lidarr removes hidden and excluded albums on its next refresh of the artist
+  (Lidarr's own metadata profile may filter further).</p>
+  <table class="disco">
+    <thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {{$a := .ArtistID}}
+    {{range .Entries}}
+      <tr class="{{if .Excluded}}excluded{{end}}">
+        <td class="nowrap">{{if .ReleaseDate}}{{.ReleaseDate}}{{else}}<span class="muted">—</span>{{end}}</td>
+        <td><a href="/albums/{{.ID}}">{{.Title}}</a> {{if .Manual}}<span class="badge edit">manual</span>{{end}}</td>
+        <td>{{.Type}}{{range .SecondaryTypes}} · {{.}}{{end}}</td>
+        <td>{{if .Excluded}}<span class="badge warn">{{.Excluded}}</span>{{else}}<span class="badge ok">served</span>{{end}}</td>
+        <td class="nowrap">
+          {{if eq .Excluded "hidden"}}<button class="link" hx-post="/artists/{{$a}}/hide/{{.ID}}?hidden=0" hx-target="#discography" hx-swap="outerHTML">Show</button>
+          {{else}}<button class="link" hx-post="/artists/{{$a}}/hide/{{.ID}}?hidden=1" hx-target="#discography" hx-swap="outerHTML">Hide</button>{{end}}
+        </td>
+      </tr>
+    {{else}}
+      <tr><td colspan="5" class="muted">No albums yet.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+
+{{define "release"}}
+<section class="card release" id="release-{{.ID}}">
+  <form hx-post="/albums/{{.AlbumID}}/tracks/{{.ID}}" hx-target="#release-{{.ID}}" hx-swap="outerHTML" method="post" action="/albums/{{.AlbumID}}/tracks/{{.ID}}">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <div class="field-head">
+      <h3>{{.Title}}</h3>
+      <span class="muted">{{.Status}}{{if .ReleaseDate}} · {{.ReleaseDate}}{{end}}{{range .Country}} · {{.}}{{end}}{{range .Media}} · {{.Format}}{{end}}</span>
+      {{if .Overridden}}<span class="badge edit">edited track list</span>{{end}}
+      {{if .Saved}}<span class="badge ok">saved</span>{{end}}
+    </div>
+    {{if .Error}}<p class="flash bad" role="alert">{{.Error}}</p>{{end}}
+    <table class="tracks">
+      <thead><tr><th title="Order">#</th><th>Disc</th><th>Number</th><th>Title</th><th>Length</th><th>Remove</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>
+          <td><input type="hidden" name="index" value="{{.Index}}"><input type="hidden" name="id" value="{{.ID}}">
+              <input class="num" name="order" value="{{inc .Index}}" inputmode="numeric" aria-label="Order"></td>
+          <td><input class="num" name="medium" value="{{.Medium}}" inputmode="numeric" aria-label="Disc"></td>
+          <td><input class="num" name="number" value="{{.Number}}" aria-label="Track number"></td>
+          <td><input name="title" value="{{.Title}}" aria-label="Title" {{if not .ID}}placeholder="new track"{{end}}></td>
+          <td><input class="dur" name="duration" value="{{.Duration}}" placeholder="m:ss" aria-label="Length"></td>
+          <td>{{if .ID}}<input type="checkbox" name="remove" value="{{.Index}}" aria-label="Remove track">{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    <div class="field-actions">
+      <small class="muted">Change the order numbers to reorder; empty rows are ignored. Saving stores this album's whole track list as an
+      override: it then no longer follows upstream changes until you reset it. Lidarr shows the tracks of the release it has selected for
+      the album.</small>
+      <span class="spacer"></span>
+      <label class="check nowrap"><input type="checkbox" name="all_releases" checked> apply title/length changes to all releases</label>
+      <button type="submit">Save tracks</button>
+    </div>
+  </form>
+  {{if .CanReset}}
+  <form method="post" action="/albums/{{.AlbumID}}/tracks/{{.ID}}/reset" class="right">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button type="submit" class="link">Reset all track lists to upstream</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+
+{{define "artist-table"}}
+<div id="artist-table">
+<table>
+  <thead><tr><th>Artist</th><th>Source</th><th>Albums</th><th>Edits</th><th>Refreshed</th></tr></thead>
+  <tbody>
+  {{range .Rows}}
+    <tr>
+      <td><a href="/artists/{{.ID}}">{{.Name}}</a>{{if .Disambiguation}} <span class="muted small">({{.Disambiguation}})</span>{{end}}
+        {{if .InLibrary}}<span class="badge ok" title="Lidarr has fetched this artist">in Lidarr</span>{{end}}</td>
+      <td>{{if eq .Origin "manual"}}<span class="badge edit">manual</span>{{else}}{{.Origin}}{{end}}</td>
+      <td>{{.Albums}}</td>
+      <td>{{if .Overrides}}{{.Overrides}}{{else}}<span class="muted">—</span>{{end}}</td>
+      <td class="muted">{{ago .LastRefreshedAt}}</td>
+    </tr>
+  {{else}}
+    <tr><td colspan="5" class="muted">{{if .Query}}No artist matches “{{.Query}}”.{{else}}No artists yet: import one below, create a manual artist, or add one in Lidarr.{{end}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{if gt .Pages 1}}<p class="muted small">Page {{.Page}} of {{.Pages}} ({{.Total}} artists).
+  {{if gt .Page 1}}<a href="/artists?q={{.Query}}&page={{dec .Page}}">← previous</a>{{end}}
+  {{if lt .Page .Pages}}<a href="/artists?q={{.Query}}&page={{inc .Page}}">next →</a>{{end}}</p>{{end}}
+</div>
+{{end}}
+
+{{define "provider-hits"}}
+<div id="provider-hits">
+{{if .Error}}<p class="flash bad">{{.Error}}</p>{{end}}
+{{if .Hits}}
+<table>
+  <thead><tr><th>Artist</th><th>Type</th><th>Source</th><th></th></tr></thead>
+  <tbody>
+  {{range .Hits}}
+    <tr>
+      <td>{{.Name}}{{if .Disambiguation}} <span class="muted small">({{.Disambiguation}})</span>{{end}}</td>
+      <td>{{.Type}}</td>
+      <td>{{.Provider}}</td>
+      <td class="nowrap">{{if .Known}}<a href="/artists/{{.ID}}">Open</a>{{else}}
+        <form hx-post="/artists/import" hx-indicator="closest td" method="post" action="/artists/import" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+          <button type="submit">Import</button></form>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else if .Query}}{{if not .Error}}<p class="muted">Nothing found for “{{.Query}}”.</p>{{end}}{{end}}
+</div>
+{{end}}

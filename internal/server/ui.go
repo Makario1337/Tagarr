@@ -70,8 +70,11 @@ var funcs = template.FuncMap{
 		}
 		return "ok"
 	},
-	"get": func(m map[string]string, k string) string { return m[k] },
-	"has": func(m map[string]bool, k string) bool { return m[k] },
+	"get":   func(m map[string]string, k string) string { return m[k] },
+	"inc":   func(i int) int { return i + 1 },
+	"dec":   func(i int) int { return i - 1 },
+	"mbURL": mbURL,
+	"has":   func(m map[string]bool, k string) bool { return m[k] },
 }
 
 // parseTemplates builds one template set per page: layout + partials + the page.
@@ -177,6 +180,8 @@ func (s *Server) uiRoutes(r chi.Router) {
 		r.Post("/sources/{name}", s.handleSourceSave)
 		r.Post("/sources/{name}/test", s.handleSourceTest)
 		r.Post("/sources/{name}/move", s.handleSourceMove)
+
+		s.artistRoutes(r)
 
 		r.Get("/settings", s.handleSettings)
 		r.Post("/settings/account", s.handleSettingsAccount)

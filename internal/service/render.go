@@ -145,7 +145,7 @@ func (s *Service) renderArtist(ctx context.Context, id string) ([]byte, error) {
 		}
 		for _, aid := range albumIDs {
 			if r, _ := s.Store.GetRendered(ctx, store.Album, aid); r != nil {
-				if _, err := s.renderAlbum(ctx, aid); err != nil {
+				if _, err := s.render(ctx, store.Album, aid); err != nil {
 					s.Log.Warn("re-render album failed", "album", aid, "err", err)
 				}
 			}
@@ -209,15 +209,24 @@ func (s *Service) renderAlbum(ctx context.Context, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.Store.SaveRendered(ctx, store.Album, id, body); err != nil {
+	changed, err := s.Store.SaveRendered(ctx, store.Album, id, body)
+	if err != nil {
 		return nil, err
+	}
+	if changed && merged.ArtistID != "" {
+		// Lidarr's scheduled refresh only looks at recent/artist: report the artist too, so album-only edits
+		// (e.g. a track title) reach Lidarr.
+		_ = s.Store.MarkChanged(ctx, store.Artist, merged.ArtistID)
 	}
 	return body, nil
 }
 
 // moveEntity moves an entity to a new ID (upstream merge, or the user linking a manual entity to an MBID):
 // provider data, links and overrides follow; the old ID becomes an alias, so Lidarr is redirected and migrates.
-func (s *Service) moveEntity(ctx context.Context, t, oldID, newID, reason string) error {
+//
+// keepOldOverrides: on a field overridden on both sides, keep the old entity's value (the user linking a manual
+// artist keeps their edits); otherwise the target's value wins (upstream merges).
+func (s *Service) moveEntity(ctx context.Context, t, oldID, newID, reason string, keepOldOverrides bool) error {
 	if oldID == newID {
 		return nil
 	}
@@ -231,6 +240,12 @@ func (s *Service) moveEntity(ctx context.Context, t, oldID, newID, reason string
 			if _, err := tx.ExecContext(ctx, `DELETE FROM source_records WHERE entity_type = ? AND entity_id = ?
 				AND provider IN (SELECT provider FROM source_records WHERE entity_type = ? AND entity_id = ?)`, t, oldID, t, newID); err != nil {
 				return err
+			}
+			if keepOldOverrides {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM overrides WHERE entity_type = ? AND entity_id = ?
+					AND field IN (SELECT field FROM overrides WHERE entity_type = ? AND entity_id = ?)`, t, newID, t, oldID); err != nil {
+					return err
+				}
 			}
 			for _, q := range []string{
 				`UPDATE source_records SET entity_id = ? WHERE entity_type = ? AND entity_id = ?`,

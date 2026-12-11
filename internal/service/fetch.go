@@ -322,7 +322,7 @@ func (s *Service) refreshFrom(ctx context.Context, p providers.Provider, t, id, 
 			if err := s.IngestArtist(ctx, p.Name(), a.ID, a); err != nil {
 				return err
 			}
-			if err := s.moveEntity(ctx, t, id, a.ID, "merged upstream"); err != nil {
+			if err := s.moveEntity(ctx, t, id, a.ID, "merged upstream", false); err != nil {
 				return err
 			}
 			return nil
@@ -341,7 +341,7 @@ func (s *Service) refreshFrom(ctx context.Context, p providers.Provider, t, id, 
 			if err := s.IngestAlbum(ctx, p.Name(), al.ID, al); err != nil {
 				return err
 			}
-			return s.moveEntity(ctx, t, id, al.ID, "merged upstream")
+			return s.moveEntity(ctx, t, id, al.ID, "merged upstream", false)
 		}
 		al.ID = id
 		return s.IngestAlbum(ctx, p.Name(), pid, al)
@@ -352,6 +352,10 @@ func (s *Service) refreshFrom(ctx context.Context, p providers.Provider, t, id, 
 // render merges and renders an entity, saving the result. Artist changes re-render its stored albums (their
 // "artists" embed the artist).
 func (s *Service) render(ctx context.Context, t, id string) ([]byte, error) {
+	// One render per entity at a time: an edit and a background refresh rendering concurrently could otherwise
+	// save a body built from overrides read before the edit committed.
+	unlock := s.renderLocks.lock(t + ":" + id)
+	defer unlock()
 	switch t {
 	case store.Artist:
 		return s.renderArtist(ctx, id)

@@ -140,6 +140,64 @@ check("order restored", await waitFor(`[...document.querySelectorAll("#provider-
 await collectCSP();
 await shot("sources-light");
 
+// 6b. Artist editor (manual artist: no upstream needed).
+await nav(BASE + "/artists/new");
+await clickAndLoad(`(() => { const f = document.querySelector("form[action='/artists/new']"); f.name.value = "UI Test Band"; f.type.value = "Group"; f.requestSubmit(); })()`);
+const artistPath = await ev("location.pathname");
+check("manual artist created, editor opens", /^\/artists\/[0-9a-f-]{36}$/.test(artistPath), artistPath);
+check("editor shows provenance badges", await ev(`document.querySelectorAll("#field-name .badge.edit").length === 1`));
+
+// Field save swaps the row in place.
+await ev(`(() => { const f = document.querySelector("#field-overview form"); f.value.value = "Written in the browser test."; f.querySelector("button[type=submit]").click(); })()`);
+check("field save swaps the row (saved badge)", await waitFor(`document.querySelector("#field-overview .badge.ok")?.textContent === "saved"`));
+check("field save stayed on the page", (await ev("location.pathname")) === artistPath);
+// Invalid value: inline error.
+await ev(`(() => { const f = document.querySelector("#field-links form"); f.value.value = "javascript:alert(1)"; f.querySelector("button[type=submit]").click(); })()`);
+check("invalid link shows an inline error", await waitFor(`document.querySelector("#field-links .flash.bad")?.textContent.includes("http(s) URL")`));
+// Reset (overview had no upstream → reset button exists because overview is optional).
+await ev(`document.querySelector("#field-overview button[hx-post$='/reset']").click()`);
+check("reset swaps the row back", await waitFor(`!document.querySelector("#field-overview textarea").value && !document.querySelector("#field-overview button[hx-post$='/reset']")`));
+
+// Image live preview (loaded by the browser straight from the URL; an unreachable URL is flagged).
+const imgInput = `document.querySelector("#field-images input[name=image_url]")`;
+await ev(`(() => { const i = ${imgInput}; i.value = "https://tagarr-test.invalid/cover.jpg"; i.dispatchEvent(new Event("input", {bubbles: true})); })()`);
+check("image preview follows the URL", await waitFor(`document.getElementById(${imgInput}.dataset.preview).getAttribute("src") === "https://tagarr-test.invalid/cover.jpg"`));
+check("unreachable image is flagged", await waitFor(`document.getElementById(${imgInput}.dataset.preview).classList.contains("broken")`, 8000));
+await ev(`(() => { const i = ${imgInput}; i.value = "not a url"; i.dispatchEvent(new Event("input", {bubbles: true})); })()`);
+check("invalid URL clears the preview", await waitFor(`!document.getElementById(${imgInput}.dataset.preview).getAttribute("src")`));
+await collectCSP();
+
+// Manual album with tracks, then the track editor.
+await clickAndLoad(`(() => { const f = document.querySelector("form[action$='/albums']"); f.title.value = "Browser EP";
+  f.tracks.value = "Track one | 3:00\\nTrack two"; f.requestSubmit(); })()`);
+const albumPath = await ev("location.pathname");
+check("manual album created, album editor opens", albumPath.startsWith("/albums/"), albumPath);
+check("track rows rendered", (await ev(`document.querySelectorAll(".release tbody tr").length`)) === 5);
+await ev(`(() => { const sec = document.querySelector(".release"); const t = sec.querySelectorAll("input[name=title]");
+  t[0].value = "Track one (edit)"; t[2].value = "Track three"; sec.querySelector("button[type=submit]").click(); })()`);
+check("track editor saves in place", await waitFor(`document.querySelector(".release .badge.ok")?.textContent === "saved"`));
+check("track list updated", await ev(`[...document.querySelectorAll(".release input[name=title]")].slice(0,3).map(i => i.value).join("|") === "Track one (edit)|Track two|Track three"`),
+  await ev(`[...document.querySelectorAll(".release input[name=title]")].slice(0,3).map(i => i.value).join("|")`));
+
+// Hide it on the artist page (discography swap).
+await nav(BASE + artistPath);
+await ev(`document.querySelector("#discography button[hx-post*='hidden=1']").click()`);
+check("hide swaps the discography", await waitFor(`document.querySelector("#discography .badge.warn")?.textContent === "hidden"`));
+await ev(`document.querySelector("#discography button[hx-post*='hidden=0']").click()`);
+check("show restores it", await waitFor(`document.querySelector("#discography .badge.ok")?.textContent === "served"`));
+await collectCSP();
+await shot("artist-editor");
+
+// Delete asks for confirmation (accept it), then goes back to the list.
+const dialog = new Promise((r) => { const t = setInterval(() => { const e = events.find((x) => x.method === "Page.javascriptDialogOpening");
+  if (e) { clearInterval(t); send("Page.handleJavaScriptDialog", { accept: true }).then(r); } }, 50); });
+const left = loaded();
+await ev(`setTimeout(() => document.querySelector(".danger-zone button[type=submit]").click(), 0)`);
+await dialog;
+await left;
+await sleep(300);
+check("delete confirms and returns to the artist list", (await ev("location.pathname")) === "/artists");
+
 // 7. Dark mode.
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 await sleep(300);
@@ -149,6 +207,8 @@ await nav(BASE + "/settings");
 await shot("settings-dark");
 await nav(BASE + "/");
 await shot("dashboard-dark");
+await nav(BASE + artistPath.replace(/.*/, "/artists"));
+await shot("artists-dark");
 await collectCSP();
 
 // 8. Logout.
@@ -160,7 +220,8 @@ await collectCSP();
 await shot("login-dark");
 
 // Console/CSP.
-const errs = errors;
+// The deliberately unreachable preview image is expected to fail.
+const errs = errors.filter((e) => !(e.params.entry && (e.params.entry.url || "").includes("tagarr-test.invalid")));
 check("no CSP violations", allCSP.length === 0, allCSP.join(" | "));
 check("no console errors or exceptions", errs.length === 0, errs.map((e) => JSON.stringify(e.params).slice(0, 200)).join(" | "));
 

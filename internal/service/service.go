@@ -71,7 +71,8 @@ type Service struct {
 	cfgMu sync.RWMutex
 	cfg   Config
 
-	flight flightGroup
+	flight      flightGroup
+	renderLocks keyedMutex
 	// trackingSince: change tracking for recent/* starts here (unix seconds).
 	trackingSince int64
 }
@@ -188,4 +189,38 @@ func (g *flightGroup) do(key string, fn func() ([]byte, error)) ([]byte, error) 
 	delete(g.m, key)
 	g.mu.Unlock()
 	return c.val, c.err
+}
+
+// keyedMutex serializes work per key; entries are removed when unused.
+type keyedMutex struct {
+	mu sync.Mutex
+	m  map[string]*keyedEntry
+}
+
+type keyedEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedMutex) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = map[string]*keyedEntry{}
+	}
+	e := k.m[key]
+	if e == nil {
+		e = &keyedEntry{}
+		k.m[key] = e
+	}
+	e.refs++
+	k.mu.Unlock()
+	e.mu.Lock()
+	return func() {
+		e.mu.Unlock()
+		k.mu.Lock()
+		if e.refs--; e.refs == 0 {
+			delete(k.m, key)
+		}
+		k.mu.Unlock()
+	}
 }

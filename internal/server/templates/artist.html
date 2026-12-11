@@ -1,0 +1,65 @@
+{{define "content"}}
+{{$ed := .Data.Ed}}
+<div class="title-row">
+  <h1>{{if $ed.Merged.Name}}{{$ed.Merged.Name}}{{else}}<span class="muted">(no data)</span>{{end}}</h1>
+  {{if $ed.Manual}}<span class="badge edit">manual</span>{{end}}
+  {{if $ed.Entity.InLibrary}}<span class="badge ok">in Lidarr</span>{{end}}
+  <span class="spacer"></span>
+  <form method="post" action="/artists/{{$ed.Entity.ID}}/refresh"><input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button type="submit">{{if $ed.Links}}Refresh from upstream{{else}}Re-render{{end}}</button></form>
+</div>
+<p class="muted small ids">
+  ID <code>{{$ed.Entity.ID}}</code>
+  {{with mbURL "artist" $ed.Entity.ID}}· <a href="{{.}}" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a>{{end}}
+  {{range $p, $pid := $ed.Links}}{{if ne $p "musicbrainz"}}· {{$p}} <code>{{$pid}}</code>{{end}}{{end}}
+  {{if $ed.OldIDs}}· previously {{range $ed.OldIDs}}<code>{{.}}</code> {{end}}{{end}}
+  · refreshed {{ago $ed.Entity.LastRefreshedAt}}
+</p>
+
+<section class="card">
+  <h2>Fields</h2>
+  <p class="muted small">Each field shows where its value comes from. Your edits win over every provider and survive refreshes; “Reset to upstream”
+  removes an edit. Lidarr picks changes up on its next refresh of the artist.</p>
+  <div class="fields">{{range .Data.Rows}}{{template "field-row" .}}{{end}}</div>
+</section>
+
+<section class="card">
+  <h2>Albums</h2>
+  {{template "discography" .Data.Disco}}
+</section>
+
+<section class="card">
+  <h2>Add a manual album</h2>
+  <form method="post" action="/artists/{{$ed.Entity.ID}}/albums" class="grid2">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Title <input name="title" required maxlength="500"></label>
+    <label>Type <select name="type"><option>Album</option><option>EP</option><option>Single</option><option>Broadcast</option><option>Other</option></select></label>
+    <label>Release date <input name="releaseDate" placeholder="YYYY-MM-DD"></label>
+    <label class="span2">Tracks <textarea name="tracks" rows="6" required placeholder="One track per line, optionally with its length:&#10;First song | 3:05&#10;Second song"></textarea>
+      <small class="muted">Lidarr ignores albums without tracks. Lidarr's metadata profile must allow the type (and the status Official).</small></label>
+    <div><button type="submit">Add album</button></div>
+  </form>
+</section>
+
+{{if $ed.Manual}}
+<section class="card">
+  <h2>Link to MusicBrainz</h2>
+  <p class="muted">When this artist appears on MusicBrainz: link it. MusicBrainz data then fills every field you haven't edited, your edits and
+  manual albums move along, and the current ID becomes an alias. On its next refresh, Lidarr is redirected to the MusicBrainz ID and re-keys
+  the artist in place (no re-adding, files stay).</p>
+  <form method="post" action="/artists/{{$ed.Entity.ID}}/link" class="inline">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>MusicBrainz artist ID or URL <input name="mbid" required size="44" placeholder="https://musicbrainz.org/artist/…"></label>
+    <button type="submit">Link</button>
+  </form>
+</section>
+<section class="card danger-zone">
+  <h2>Delete</h2>
+  <p class="muted">Deletes this manual artist and its manual albums. Only possible while Lidarr doesn't have it: remove it in Lidarr first.</p>
+  <form method="post" action="/artists/{{$ed.Entity.ID}}/delete" data-confirm="Delete this artist and its manual albums?">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button type="submit" class="danger" {{if $ed.Entity.InLibrary}}disabled title="Lidarr has this artist"{{end}}>Delete artist</button>
+  </form>
+</section>
+{{end}}
+{{end}}

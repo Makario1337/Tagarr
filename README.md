@@ -4,8 +4,8 @@ A small, self-hosted replacement for Lidarr's metadata server (`api.lidarr.audio
 Tagarr answers from its local database with metadata from MusicBrainz (more providers and manual edits come in
 later phases).
 
-> Status: **phase 2** (MusicBrainz passthrough, web UI with login, provider settings). See
-> `docs/lidarr-api-contract.md` for the API Tagarr implements.
+> Status: **phase 3** (MusicBrainz passthrough, web UI with login, provider settings, manual edits, manual artists
+> and albums). See `docs/lidarr-api-contract.md` for the API Tagarr implements.
 
 ## Quick start (test stack)
 
@@ -64,6 +64,50 @@ limiting) and HTTPS (for `Secure` cookies) are taken from `X-Forwarded-For` / `X
 - **Settings**: account (username and password), metadata API access mode and key, log level, clearing the search
   cache.
 
+## Editing metadata
+
+**Artists** lists every artist Tagarr knows. Import one from MusicBrainz (search, or paste an ID/URL), or create a
+manual artist. Lidarr picks every change up on its next refresh of the artist (manual *Refresh* in Lidarr, or its
+scheduled refresh, which asks Tagarr what changed).
+
+- **Field overrides**: every field shows where its value comes from (provider name, *edited*, or *empty*). An edit
+  wins over all providers and survives refreshes; *Reset to upstream* removes it. Edited name without an edited sort
+  name: the sort name follows the new name.
+- **Images** are URLs with a type (poster, banner, fanart, logo, cover, disc). The editor previews them straight
+  from their URL in your browser; Tagarr never downloads, stores or proxies image files.
+- **Albums**: hide single albums, or exclude primary types (Album, EP, Single...) and secondary types (Live,
+  Compilation..., *Studio* = no secondary type) per artist. Lidarr removes hidden and excluded albums on its next
+  refresh. Lidarr's own metadata profile still filters on top.
+- **Album fields and track lists**: edit an album's title, type, date and so on, and edit the tracks of a release
+  (rename, reorder, add, remove). An edited track list is stored for the whole album and no longer follows upstream
+  changes until you reset it. Lidarr shows the tracks of the release *it* selected for the album, so title and
+  length changes are by default applied to the same recording on all of the album's releases.
+- **Manual albums** can be added to any artist (manual or from MusicBrainz): title, type, date and a track list
+  (`Title | 3:45` per line). Lidarr ignores albums without tracks, and its metadata profile must allow the type and
+  the status *Official*.
+- **Manual artists** exist only in Tagarr, with a stable generated ID (UUIDv5). Lidarr finds them through its normal
+  *Add New* search.
+
+### Linking a manual artist to MusicBrainz
+
+When an artist you created by hand appears on MusicBrainz, open it and use *Link to MusicBrainz*. Tagarr then:
+
+1. fetches the MusicBrainz artist; its data fills every field you haven't edited (your edits are kept, and can be
+   reset to the MusicBrainz values one by one);
+2. moves your edits and manual albums to the MusicBrainz ID;
+3. keeps the manual ID as an alias: `artist/<manual-id>` answers `308` to the MBID, and the MBID's `oldids`
+   lists the manual ID.
+
+**On the Lidarr side** nothing needs to be done. On its next refresh of that artist, Lidarr follows the redirect,
+sees its own ID in `oldids` and re-keys the existing artist to the MBID in place: no second artist, no re-adding,
+files and history stay. Manual albums keep their IDs. (Verified with Lidarr 3.1.)
+
+### Deleting
+
+Only manual artists and albums can be deleted, and only while Lidarr doesn't have them (Tagarr notices when Lidarr
+fetches an entry). Once Lidarr has it, deleting it in Tagarr would leave Lidarr refreshing an ID that never answers
+again: delete the artist in Lidarr first, or hide the album instead. Upstream albums are hidden, not deleted.
+
 Forgot the password? Remove the accounts; the next visit shows the first-run setup again:
 
 ```sh
@@ -101,6 +145,9 @@ go run ./cmd/tagarr   # with TAGARR_CONFIG_DIR=./data/dev
 
 ## Known limitations (so far)
 
+- Album IDs that MusicBrainz merged are not reported as `oldids` for albums (MusicBrainz' API doesn't expose them);
+  Lidarr re-matches such albums by itself.
+- A manual album or artist that Lidarr has fetched can't be deleted in Tagarr (see *Deleting*).
 - Provider credentials are stored unencrypted in the SQLite database in `/config`: protect and back up that
   directory accordingly.
 - Login rate limiting also counts failures per username: someone who can reach the login page can lock the admin

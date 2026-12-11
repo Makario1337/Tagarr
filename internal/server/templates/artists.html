@@ -1,0 +1,31 @@
+{{define "content"}}
+<div class="title-row">
+  <h1>Artists</h1>
+  <span class="spacer"></span>
+  <a class="button" href="/artists/new">New manual artist</a>
+</div>
+
+<section class="card">
+  <input type="search" name="q" value="{{.Data.Query}}" placeholder="Filter known artists…" aria-label="Filter known artists"
+    hx-get="/artists" hx-trigger="input changed delay:300ms, search" hx-target="#artist-table" hx-swap="outerHTML" class="wide">
+  {{template "artist-table" .Data}}
+</section>
+
+<section class="card">
+  <h2>Import from a provider</h2>
+  <p class="muted">Search the enabled providers, or paste a MusicBrainz artist ID or URL. Importing fetches the artist now so you can
+  edit it before (or after) adding it in Lidarr.</p>
+  <form hx-get="/artists/search" hx-target="#provider-hits" hx-swap="outerHTML" hx-indicator="#search-busy" class="inline" action="/artists/search">
+    <label>Search <input type="search" name="q" required placeholder="Artist name"></label>
+    <button type="submit">Search</button>
+    <span id="search-busy" class="busy muted">searching…</span>
+  </form>
+  <div id="provider-hits"></div>
+  <form method="post" action="/artists/import" class="inline" hx-post="/artists/import" hx-indicator="#import-busy">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>MusicBrainz ID or URL <input name="id" required size="44" placeholder="https://musicbrainz.org/artist/…"></label>
+    <button type="submit">Import</button>
+    <span id="import-busy" class="busy muted">fetching (large discographies take a while)…</span>
+  </form>
+</section>
+{{end}}

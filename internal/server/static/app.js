@@ -46,6 +46,36 @@
     }
   });
 
+  // Live preview of image URLs: the browser loads the image straight from its URL (Tagarr never fetches it).
+  var showPreview = function (input) {
+    var img = document.getElementById(input.dataset.preview);
+    if (!img) return;
+    var v = input.value.trim();
+    if (/^https?:\/\/\S+$/i.test(v)) {
+      img.classList.remove("empty", "broken");
+      if (img.getAttribute("src") !== v) img.src = v;
+    } else {
+      img.removeAttribute("src");
+      img.classList.add("empty");
+    }
+  };
+  document.addEventListener("input", function (e) {
+    if (e.target.matches && e.target.matches("input[data-preview]")) showPreview(e.target);
+  });
+  // load/error don't bubble: listen in the capture phase.
+  document.addEventListener("error", function (e) {
+    if (e.target.matches && e.target.matches("img.preview") && e.target.getAttribute("src")) e.target.classList.add("broken");
+  }, true);
+  document.addEventListener("load", function (e) {
+    if (e.target.matches && e.target.matches("img.preview")) e.target.classList.remove("broken");
+  }, true);
+
+  // Confirmation for destructive forms.
+  document.addEventListener("submit", function (e) {
+    var msg = e.target.dataset && e.target.dataset.confirm;
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  }, true);
+
   // Click a URL to copy it.
   document.addEventListener("click", function (e) {
     var c = e.target.closest && e.target.closest("code.copy");

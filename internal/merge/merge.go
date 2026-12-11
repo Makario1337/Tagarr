@@ -87,11 +87,6 @@ func (o Overrides) strList(field string) []string {
 	return v
 }
 
-type scalar struct {
-	field string
-	get   func(*model.Artist) *string
-}
-
 func pickString[T any](field string, ov Overrides, recs []Record[T], get func(*T) string, prov Provenance) string {
 	var v string
 	if ok, _ := ov.Get(field, &v); ok {
@@ -208,9 +203,16 @@ func Artist(id string, recs []Record[model.Artist], ov Overrides) (model.Artist,
 	return out, prov
 }
 
-// ApplyDiscography finalizes an artist's album list: appends extra (manual) albums, applies album-level overrides
-// (via summaries), removes hidden albums and excluded types. albumOverrides maps album ID → its overrides.
-func ApplyDiscography(base []model.AlbumSummary, extra []model.AlbumSummary, artistOv Overrides, albumOverrides map[string]Overrides) []model.AlbumSummary {
+// DiscographyEntry is one album of an artist's discography with the reason it is left out (if any).
+type DiscographyEntry struct {
+	model.AlbumSummary
+	Manual   bool
+	Excluded string // "" (served), "hidden", "type <T>" or "secondary type <T>"
+}
+
+// Discography lists every album of an artist (provider discography, then extra manual albums, deduplicated)
+// with album overrides applied and the reason it is excluded, if any. albumOverrides maps album ID → overrides.
+func Discography(base []model.AlbumSummary, extra []model.AlbumSummary, artistOv Overrides, albumOverrides map[string]Overrides) []DiscographyEntry {
 	hidden := map[string]bool{}
 	for _, id := range artistOv.strList(FHiddenAlbums) {
 		hidden[strings.ToLower(id)] = true
@@ -223,31 +225,44 @@ func ApplyDiscography(base []model.AlbumSummary, extra []model.AlbumSummary, art
 	for _, t := range artistOv.strList(FExcludeSecondary) {
 		exSec[strings.ToLower(t)] = true
 	}
-	out := []model.AlbumSummary{}
+	out := []DiscographyEntry{}
 	seen := map[string]bool{}
-	for _, list := range [][]model.AlbumSummary{base, extra} {
+	for li, list := range [][]model.AlbumSummary{base, extra} {
 		for _, al := range list {
 			if seen[al.ID] {
 				continue
 			}
 			seen[al.ID] = true
-			al = applySummaryOverrides(al, albumOverrides[al.ID])
-			if hidden[strings.ToLower(al.ID)] || exPrim[strings.ToLower(al.Type)] {
-				continue
-			}
-			excluded := false
-			for _, s := range al.SecondaryTypes {
-				if exSec[strings.ToLower(s)] {
-					excluded = true
+			e := DiscographyEntry{AlbumSummary: applySummaryOverrides(al, albumOverrides[al.ID]), Manual: li == 1}
+			switch {
+			case hidden[strings.ToLower(e.ID)]:
+				e.Excluded = "hidden"
+			case exPrim[strings.ToLower(e.Type)]:
+				e.Excluded = "type " + e.Type
+			case len(e.SecondaryTypes) == 0 && exSec["studio"]:
+				// "Studio" in the exclusion list means "albums without secondary types".
+				e.Excluded = "secondary type Studio"
+			default:
+				for _, st := range e.SecondaryTypes {
+					if exSec[strings.ToLower(st)] {
+						e.Excluded = "secondary type " + st
+						break
+					}
 				}
 			}
-			// "Studio" in the exclusion list means "albums without secondary types".
-			if len(al.SecondaryTypes) == 0 && exSec["studio"] {
-				excluded = true
-			}
-			if !excluded {
-				out = append(out, al)
-			}
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// ApplyDiscography finalizes an artist's album list as served: manual albums appended, album overrides applied,
+// hidden albums and excluded types removed. Never nil.
+func ApplyDiscography(base []model.AlbumSummary, extra []model.AlbumSummary, artistOv Overrides, albumOverrides map[string]Overrides) []model.AlbumSummary {
+	out := []model.AlbumSummary{}
+	for _, e := range Discography(base, extra, artistOv, albumOverrides) {
+		if e.Excluded == "" {
+			out = append(out, e.AlbumSummary)
 		}
 	}
 	return out
@@ -308,9 +323,19 @@ func Album(id string, recs []Record[model.Album], ov Overrides) (model.Album, Pr
 	out.Overview = pickString(FOverview, ov, recs, func(a *model.Album) string { return a.Overview }, prov)
 	out.Type = pickString(FType, ov, recs, func(a *model.Album) string { return a.Type }, prov)
 	out.ReleaseDate = pickString(FReleaseDate, ov, recs, func(a *model.Album) string { return a.ReleaseDate }, prov)
-	out.SecondaryTypes = pickList(FSecondaryTypes, ov, recs, func(a *model.Album) []string { return a.SecondaryTypes }, prov)
-	if prov[FSecondaryTypes] == SourceNone && len(recs) > 0 {
-		prov[FSecondaryTypes] = recs[0].Provider // empty list is a real value ("Studio")
+	// Secondary types come from the same record as the primary type: an empty list is a real value ("Studio")
+	// and must not fall through to a lower-priority provider's ["Live"].
+	if ok, _ := ov.Get(FSecondaryTypes, &out.SecondaryTypes); ok {
+		prov[FSecondaryTypes] = SourceOverride
+	} else {
+		prov[FSecondaryTypes] = SourceNone
+		for i := range recs {
+			if strings.TrimSpace(recs[i].Data.Type) != "" {
+				out.SecondaryTypes = append([]string(nil), recs[i].Data.SecondaryTypes...)
+				prov[FSecondaryTypes] = recs[i].Provider
+				break
+			}
+		}
 	}
 	out.Aliases = pickList(FAliases, ov, recs, func(a *model.Album) []string { return a.Aliases }, prov)
 	out.Genres = pickList(FGenres, ov, recs, func(a *model.Album) []string { return a.Genres }, prov)
