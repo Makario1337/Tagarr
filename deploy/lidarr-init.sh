@@ -22,15 +22,24 @@ until api "${LIDARR_URL}/api/v1/system/status" >/dev/null 2>&1; do
   sleep 3
 done
 
-# 1. Metadata source (a database setting, not exposed in Lidarr's UI: GET, modify, PUT).
+# 1. Metadata source (a database setting, not exposed in Lidarr's UI: GET, modify, PUT). Only set while it is
+#    empty or the official server, so a URL changed later (e.g. /k/<key>/api/v0.4 for key mode) survives restarts.
 cfg=$(api "${LIDARR_URL}/api/v1/config/metadataprovider")
-if printf '%s' "$cfg" | grep -q '"metadataSource"'; then
-  new=$(printf '%s' "$cfg" | sed -E "s#\"metadataSource\"[[:space:]]*:[[:space:]]*(\"[^\"]*\"|null)#\"metadataSource\": \"${TAGARR_METADATA_URL}\"#")
-else
-  new=$(printf '%s' "$cfg" | sed -E "0,/\\{/s##{\"metadataSource\": \"${TAGARR_METADATA_URL}\",#")
-fi
-api -X PUT --data "$new" "${LIDARR_URL}/api/v1/config/metadataprovider" >/dev/null
-echo "lidarr-init: metadata source set to ${TAGARR_METADATA_URL}"
+current=$(printf '%s' "$cfg" | sed -nE 's#.*"metadataSource"[[:space:]]*:[[:space:]]*"([^"]*)".*#\1#p')
+case "$current" in
+  "" | *api.lidarr.audio*)
+    if printf '%s' "$cfg" | grep -q '"metadataSource"'; then
+      new=$(printf '%s' "$cfg" | sed -E "s#\"metadataSource\"[[:space:]]*:[[:space:]]*(\"[^\"]*\"|null)#\"metadataSource\": \"${TAGARR_METADATA_URL}\"#")
+    else
+      new=$(printf '%s' "$cfg" | sed -E "0,/\\{/s##{\"metadataSource\": \"${TAGARR_METADATA_URL}\",#")
+    fi
+    api -X PUT --data "$new" "${LIDARR_URL}/api/v1/config/metadataprovider" >/dev/null
+    echo "lidarr-init: metadata source set to ${TAGARR_METADATA_URL}"
+    ;;
+  *)
+    echo "lidarr-init: metadata source already set (${current%%/k/*}...), leaving it alone"
+    ;;
+esac
 
 # 2. Root folder (Lidarr can't add artists without one).
 if api "${LIDARR_URL}/api/v1/rootfolder" | grep -Eq "\"path\"[[:space:]]*:[[:space:]]*\"${MUSIC_DIR}/?\""; then

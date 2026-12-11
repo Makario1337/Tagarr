@@ -123,9 +123,17 @@ func TestClientAddr(t *testing.T) {
 	if ps.IsHTTPS(r) {
 		t.Error("X-Forwarded-Proto trusted from untrusted peer")
 	}
+	r.Host = "tagarr:8689"
+	r.Header.Set("X-Forwarded-Host", "music.example.org")
+	if got := ps.Host(r); got != "tagarr:8689" {
+		t.Errorf("X-Forwarded-Host trusted from untrusted peer: %s", got)
+	}
 	r.RemoteAddr = "172.20.0.1:1"
 	if !ps.IsHTTPS(r) {
 		t.Error("X-Forwarded-Proto from trusted proxy ignored")
+	}
+	if got := ps.Host(r); got != "music.example.org" {
+		t.Errorf("X-Forwarded-Host from trusted proxy ignored: %s", got)
 	}
 }
 

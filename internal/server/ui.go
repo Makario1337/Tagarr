@@ -353,7 +353,7 @@ func (s *Server) metadataURLs(r *http.Request) metadataURLs {
 	if s.Opts.Proxies.IsHTTPS(r) {
 		scheme = "https"
 	}
-	base := scheme + "://" + r.Host
+	base := scheme + "://" + s.Opts.Proxies.Host(r)
 	mode, key := s.rt.metadataAuth()
 	return metadataURLs{Mode: mode, Plain: base + "/api/v0.4", WithKey: base + "/k/" + key + "/api/v0.4", Key: key}
 }

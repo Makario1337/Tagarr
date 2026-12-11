@@ -98,3 +98,11 @@ after that the UI value is used.
 go test ./...
 go run ./cmd/tagarr   # with TAGARR_CONFIG_DIR=./data/dev
 ```
+
+## Known limitations (so far)
+
+- Provider credentials are stored unencrypted in the SQLite database in `/config`: protect and back up that
+  directory accordingly.
+- Login rate limiting also counts failures per username: someone who can reach the login page can lock the admin
+  out for up to 15 minutes. Keep the web UI on your LAN or behind a reverse proxy with its own protection.
+- Provider request/failure counters on the dashboard reset when provider settings are saved or Tagarr restarts.

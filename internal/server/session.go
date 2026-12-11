@@ -145,7 +145,7 @@ func (s *Server) checkCSRF(next http.Handler) http.Handler {
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" && o != "null" {
-			if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, r.Host) {
+			if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, s.Opts.Proxies.Host(r)) {
 				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
 				return
 			}

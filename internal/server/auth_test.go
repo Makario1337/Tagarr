@@ -456,3 +456,29 @@ func TestSourcesUI(t *testing.T) {
 	}
 	_ = ctx
 }
+
+// Behind a proxy that rewrites Host (nginx's default), the browser's Origin matches X-Forwarded-Host.
+func TestCSRFBehindHostRewritingProxy(t *testing.T) {
+	s := newStackWith(t, func(o *Options) { o.Proxies, _ = auth.ParseProxies([]string{"127.0.0.1"}) })
+	u := newUIClient(t, s)
+	hdr := map[string]string{"X-Forwarded-Host": "music.example.org", "X-Forwarded-Proto": "https"}
+	u.do("GET", "/setup", nil, hdr)
+	form := url.Values{"username": {"admin"}, "password": {"s3cret-pass"}, "confirm": {"s3cret-pass"}, "_csrf": {u.csrf}}
+	hdr["Origin"] = "https://music.example.org"
+	resp, _ := u.do("POST", "/setup", form, hdr)
+	expect(t, resp, http.StatusSeeOther, "/")
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie && !c.Secure {
+			t.Fatal("HTTPS via trusted proxy must set Secure")
+		}
+	}
+	// The dashboard shows the public URL.
+	u.c.Jar.SetCookies(mustURL(s.srv.URL), resp.Cookies())
+	delete(hdr, "Origin")
+	_, body := u.do("GET", "/", nil, hdr)
+	if !strings.Contains(body, "https://music.example.org/api/v0.4") {
+		t.Fatal("dashboard doesn't show the forwarded host")
+	}
+}
+
+func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }

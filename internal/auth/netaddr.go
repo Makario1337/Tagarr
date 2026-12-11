@@ -112,3 +112,14 @@ func IsLAN(a netip.Addr) bool {
 	a = a.Unmap()
 	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
 }
+
+// Host returns the host the client used: X-Forwarded-Host from a trusted proxy (many proxies rewrite Host to the
+// upstream's name), otherwise the Host header.
+func (ps Proxies) Host(r *http.Request) string {
+	if a, ok := peerAddr(r); ok && ps.contains(a) {
+		if h := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); h != "" {
+			return h
+		}
+	}
+	return r.Host
+}
