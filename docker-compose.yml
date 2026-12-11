@@ -17,6 +17,7 @@ services:
         VERSION: compose
     image: tagarr:local
     container_name: tagarr
+    stop_grace_period: 30s # lets in-flight Lidarr requests finish; background jobs are re-queued first
     environment:
       <<: *ids
       # MusicBrainz asks clients to identify themselves: put your e-mail address or a URL here.

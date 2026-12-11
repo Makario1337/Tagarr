@@ -75,6 +75,7 @@ type Service struct {
 
 	flight      flightGroup
 	renderLocks keyedMutex
+	touched     sync.Map // "type:id" → time of the last TouchRequested write
 	// trackingSince: change tracking for recent/* starts here (unix seconds).
 	trackingSince int64
 }

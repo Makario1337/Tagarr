@@ -258,7 +258,19 @@ ol.providers { list-style: none; padding: 0; margin: 0; }
 
 @media (max-width: 860px) {
   body.app { grid-template-columns: 1fr; }
-  body.app { background: var(--bg); }
+  body.app { background: var(--bg); grid-template-columns: minmax(0, 1fr); }
+  .nav { min-width: 0; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+  .stat { padding: .85rem 1rem; }
+  .stat-icon { display: none; }
+  .card { padding: 1rem; overflow-x: auto; }
+  .card-head { flex-wrap: wrap; }
+  .ids code { word-break: break-all; }
+  .hero-body { padding: 1rem; gap: 1rem; }
+  .hero-body, .page-head { flex-direction: column; align-items: flex-start; }
+  .hero-text, .page-head > div:first-child { min-width: 0; width: 100%; }
+  .hero-actions { align-self: stretch; }
+  .nav { scrollbar-width: none; }
   .sidebar { position: sticky; z-index: 5; height: auto; flex-direction: row; align-items: center; flex-wrap: wrap; padding: .5rem .8rem; gap: .3rem;
     border-right: 0; border-bottom: 1px solid var(--border); }
   .brand { padding: .2rem .4rem; }

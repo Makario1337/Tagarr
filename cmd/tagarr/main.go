@@ -201,16 +201,18 @@ func run() error {
 			return err
 		}
 	}
-	shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Stop the worker first: its running jobs go back to the queue (without counting an attempt) well within
+	// Docker's stop timeout, even while a slow Lidarr request keeps the HTTP server busy.
+	bgCancel()
+	select {
+	case <-workerDone:
+	case <-time.After(5 * time.Second):
+		log.Warn("worker did not stop in time")
+	}
+	shutCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := httpSrv.Shutdown(shutCtx); err != nil {
 		log.Warn("http shutdown", "err", err)
-	}
-	bgCancel()
-	select { // running jobs are put back in the queue before the database closes
-	case <-workerDone:
-	case <-time.After(15 * time.Second):
-		log.Warn("worker did not stop in time")
 	}
 	log.Info("stopped")
 	return nil

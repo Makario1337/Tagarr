@@ -47,7 +47,7 @@ func (s *Service) entityJSON(ctx context.Context, t, rawID string, requestedByLi
 		return nil, err
 	} else if r != nil {
 		if requestedByLidarr {
-			_ = s.Store.TouchRequested(ctx, t, id)
+			s.touchRequested(ctx, t, id)
 		}
 		return r.Body, nil
 	}
@@ -56,7 +56,7 @@ func (s *Service) entityJSON(ctx context.Context, t, rawID string, requestedByLi
 		return nil, err
 	}
 	if requestedByLidarr {
-		_ = s.Store.TouchRequested(ctx, t, id)
+		s.touchRequested(ctx, t, id)
 	}
 	return body, nil
 }
@@ -456,4 +456,18 @@ func decodeRecords[T any](recs []store.SourceRecord, order []string) ([]provider
 type providerRecord[T any] struct {
 	provider string
 	data     T
+}
+
+// touchRequested marks an entity as requested by Lidarr (in its library). Lidarr asks for the same entities over and
+// over; writing at most every 10 minutes per entity keeps the serving path free of database writes that would wait
+// for a background job's transaction.
+func (s *Service) touchRequested(ctx context.Context, t, id string) {
+	key := t + ":" + id
+	now := time.Now()
+	if v, ok := s.touched.Load(key); ok && now.Sub(v.(time.Time)) < 10*time.Minute {
+		return
+	}
+	if err := s.Store.TouchRequested(ctx, t, id); err == nil {
+		s.touched.Store(key, now)
+	}
 }
