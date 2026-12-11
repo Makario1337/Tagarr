@@ -3,8 +3,8 @@ package server
 
 import (
 	"context"
+	"html/template"
 	"log/slog"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -13,7 +13,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"tagarr/internal/auth"
 	"tagarr/internal/service"
+	"tagarr/internal/sources"
 	"tagarr/internal/store"
 )
 
@@ -21,14 +23,38 @@ type Server struct {
 	Svc   *service.Service
 	Store *store.Store
 	Log   *slog.Logger
+	Opts  Options
 
+	rt      runtime
+	limiter *auth.LoginLimiter
+	pages   map[string]*template.Template
 	reqLog  chan store.RequestLogEntry
 	started time.Time
 	ready   atomic.Bool
 }
 
-func New(svc *service.Service, st *store.Store, log *slog.Logger) *Server {
-	return &Server{Svc: svc, Store: st, Log: log, reqLog: make(chan store.RequestLogEntry, 512), started: time.Now()}
+// Options configures the server.
+type Options struct {
+	Sources         *sources.Manager
+	LevelVar        *slog.LevelVar // log level changed from the UI (may be nil)
+	Proxies         auth.Proxies   // trusted reverse proxies
+	InsecureCookies bool           // never set the Secure cookie flag
+	EnvAuthMode     string         // TAGARR_METADATA_AUTH: wins over the UI setting
+	EnvAPIKey       string         // TAGARR_METADATA_API_KEY: wins over the UI setting
+}
+
+func New(ctx context.Context, svc *service.Service, st *store.Store, log *slog.Logger, opts Options) (*Server, error) {
+	s := &Server{Svc: svc, Store: st, Log: log, Opts: opts, limiter: auth.NewLoginLimiter(),
+		reqLog: make(chan store.RequestLogEntry, 512), started: time.Now()}
+	if err := s.loadSettings(ctx); err != nil {
+		return nil, err
+	}
+	pages, err := parseTemplates()
+	if err != nil {
+		return nil, err
+	}
+	s.pages = pages
+	return s, nil
 }
 
 // Handler builds the router.
@@ -38,13 +64,11 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/healthz", s.handleHealth)
 
 	meta := s.metadataRouter()
-	r.With(s.logMetadata).Mount("/api/v0.4", meta)
-	r.With(s.logMetadata).Mount("/k/{apikey}/api/v0.4", meta)
+	r.With(s.logMetadata, s.metadataAuth).Mount("/api/v0.4", meta)
+	r.With(s.logMetadata, s.metadataAuth).Mount("/k/{apikey}/api/v0.4", meta)
 
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("Tagarr " + Version + " is running. Point Lidarr's metadata source at <this URL>/api/v0.4\n"))
-	})
+	r.Handle("/static/*", staticHandler())
+	r.Group(s.uiRoutes)
 	return r
 }
 
@@ -63,6 +87,8 @@ func (s *Server) Run(ctx context.Context) {
 		case <-tick.C:
 			_ = s.Store.PruneRequestLog(ctx, 2000)
 			_ = s.Store.PruneSearchCache(ctx)
+			_ = s.Store.PruneSessions(ctx)
+			s.limiter.Prune()
 		}
 	}
 }
@@ -139,21 +165,14 @@ func (s *Server) logMetadata(next http.Handler) http.Handler {
 		if r.URL.RawQuery != "" {
 			path += "?" + r.URL.RawQuery
 		}
-		s.Log.Info("metadata request", "method", r.Method, "path", path, "status", rec.status, "ms", dur.Milliseconds(), "client", clientIP(r))
+		ip := s.Opts.Proxies.ClientIP(r)
+		s.Log.Info("metadata request", "method", r.Method, "path", path, "status", rec.status, "ms", dur.Milliseconds(), "client", ip)
 		select {
 		case s.reqLog <- store.RequestLogEntry{TS: start.Unix(), Method: r.Method, Path: path, Status: rec.status,
-			DurationMs: dur.Milliseconds(), Client: clientIP(r) + " " + shortUA(r.UserAgent()), Detail: box.s}:
+			DurationMs: dur.Milliseconds(), Client: ip + " " + shortUA(r.UserAgent()), Detail: box.s}:
 		default: // never block a Lidarr request on logging
 		}
 	})
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func shortUA(ua string) string {

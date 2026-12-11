@@ -65,7 +65,7 @@ func (s *Service) cachedArtistSearch(ctx context.Context, p providers.Provider, 
 	if err != nil {
 		return nil, err
 	}
-	_ = s.Store.PutSearchCache(ctx, p.Name(), "artist", q, hits, s.Config().SearchTTL)
+	_ = s.Store.PutSearchCache(ctx, p.Name(), "artist", q, hits, s.searchTTL(p.Name()))
 	return hits, nil
 }
 
@@ -79,8 +79,19 @@ func (s *Service) cachedAlbumSearch(ctx context.Context, p providers.Provider, q
 	if err != nil {
 		return nil, err
 	}
-	_ = s.Store.PutSearchCache(ctx, p.Name(), "album", key, hits, s.Config().SearchTTL)
+	_ = s.Store.PutSearchCache(ctx, p.Name(), "album", key, hits, s.searchTTL(p.Name()))
 	return hits, nil
+}
+
+// searchTTL is the global search TTL, shortened to the provider's cache TTL when that is lower.
+func (s *Service) searchTTL(provider string) time.Duration {
+	ttl := s.Config().SearchTTL
+	if s.ProviderTTL != nil {
+		if p := s.ProviderTTL(provider); p > 0 && p < ttl {
+			ttl = p
+		}
+	}
+	return ttl
 }
 
 // SearchArtists answers search?type=artist: local matches (manual artists first), then provider hits.

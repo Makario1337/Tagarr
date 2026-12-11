@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="card auth">
+  <h1><img src="/static/icon.svg" alt="" width="28" height="28"> Welcome to Tagarr</h1>
+  <p>Create the admin account for the web interface. Lidarr itself doesn't need it: the metadata API has its own access settings.</p>
+  <form method="post" action="/setup">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Username <input name="username" autocomplete="username" required autofocus maxlength="64" value="{{.Data.Username}}"></label>
+    <label>Password <input type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+    <label>Confirm password <input type="password" name="confirm" autocomplete="new-password" required minlength="8"></label>
+    <button type="submit" class="primary">Create account</button>
+  </form>
+</section>
+{{end}}

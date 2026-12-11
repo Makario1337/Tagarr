@@ -1,0 +1,42 @@
+{{define "content"}}
+<h1>Dashboard</h1>
+<section class="stats">
+  <div class="stat"><span class="num">{{.Data.Stats.LibraryArtists}}</span><span>artists in Lidarr</span><small class="muted">{{.Data.Stats.Artists}} known</small></div>
+  <div class="stat"><span class="num">{{.Data.Stats.LibraryAlbums}}</span><span>albums in Lidarr</span><small class="muted">{{.Data.Stats.Albums}} known</small></div>
+  <div class="stat"><span class="num">{{.Data.Stats.ManualArtists}}</span><span>manual artists</span><small class="muted">{{.Data.Stats.ManualAlbums}} manual albums</small></div>
+  <div class="stat"><span class="num">{{.Data.Stats.Requests24h}}</span><span>Lidarr requests</span><small class="muted">last 24 h</small></div>
+</section>
+
+<section class="card">
+  <h2>Connect Lidarr</h2>
+  {{template "metadata-urls" .Data.URLs}}
+</section>
+
+<section class="card">
+  <h2>Sources</h2>
+  <table>
+    <thead><tr><th>#</th><th>Provider</th><th>State</th><th>Rate</th><th>Requests</th><th>Failures</th><th>Last error</th></tr></thead>
+    <tbody>
+    {{range .Data.Providers}}
+      <tr>
+        <td>{{.Priority}}</td>
+        <td>{{.Label}}</td>
+        <td>{{if not .Implemented}}<span class="badge muted">later phase</span>{{else if .Enabled}}<span class="badge ok">enabled</span>{{else}}<span class="badge muted">disabled</span>{{end}}</td>
+        <td>{{ms .Interval}} ms</td>
+        <td>{{.Requests}}</td>
+        <td>{{.Failures}}</td>
+        <td class="wrap">{{.LastError}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p><a href="/sources">Configure sources →</a></p>
+</section>
+
+<section class="card">
+  <h2>Recent Lidarr requests</h2>
+  <div hx-get="/partials/requests" hx-trigger="every 10s" hx-swap="innerHTML">
+    {{template "requests" .Data.Requests}}
+  </div>
+</section>
+{{end}}

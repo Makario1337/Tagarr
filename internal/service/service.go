@@ -65,6 +65,8 @@ type Service struct {
 	Registry *providers.Registry
 	Log      *slog.Logger
 	Queue    Enqueuer // may be nil
+	// ProviderTTL returns a provider's configured cache TTL (0 = unknown). May be nil.
+	ProviderTTL func(provider string) time.Duration
 
 	cfgMu sync.RWMutex
 	cfg   Config

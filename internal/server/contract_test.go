@@ -330,7 +330,8 @@ func TestRedirectForAlias(t *testing.T) {
 	if err := s.store.AddAlias(ctx, store.Artist, old, portisheadID, "test"); err != nil {
 		t.Fatal(err)
 	}
-	for _, base := range []string{"/api/v0.4", "/k/somekey/api/v0.4"} {
+	_, key := s.server.rt.metadataAuth()
+	for _, base := range []string{"/api/v0.4", "/k/" + key + "/api/v0.4"} {
 		code, h, _ := s.get(t, base+"/artist/"+old)
 		if code != http.StatusPermanentRedirect || h.Get("Location") != "./"+portisheadID {
 			t.Errorf("%s: %d %q", base, code, h.Get("Location"))

@@ -1,0 +1,92 @@
+{{define "metadata-urls"}}
+<p>Lidarr has no UI field for the metadata source: Tagarr's <code>docker-compose.yml</code> sets it automatically, or set it once
+through Lidarr's API (see the README). Use one of these URLs, with the host name under which <em>Lidarr</em> reaches Tagarr:</p>
+<dl class="urls">
+  {{if ne .Mode "key"}}<dt>Without key{{if eq .Mode "lan"}} (local network only){{end}}</dt><dd><code class="copy">{{.Plain}}</code></dd>{{end}}
+  <dt>With key</dt><dd><code class="copy">{{.WithKey}}</code></dd>
+</dl>
+<p class="muted">Access mode: <b>{{.Mode}}</b>.</p>
+{{end}}
+
+{{define "requests"}}
+<table class="requests">
+  <thead><tr><th>Time</th><th>Request</th><th>Status</th><th>ms</th><th>Client</th><th>Detail</th></tr></thead>
+  <tbody>
+  {{range .}}
+    <tr>
+      <td title="{{clock .TS}}">{{ago .TS}}</td>
+      <td class="mono wrap">{{.Method}} {{.Path}}</td>
+      <td><span class="badge {{statusClass .Status}}">{{.Status}}</span></td>
+      <td>{{.DurationMs}}</td>
+      <td class="muted">{{.Client}}</td>
+      <td class="muted wrap">{{.Detail}}</td>
+    </tr>
+  {{else}}
+    <tr><td colspan="6" class="muted">No requests yet. Point Lidarr at Tagarr and search for an artist.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+
+{{define "source-list"}}
+<ol id="provider-list" class="providers">
+  {{range .Cards}}{{template "source-card" .}}{{end}}
+</ol>
+{{end}}
+
+{{define "source-card"}}
+<li class="card provider" data-name="{{.Def.Name}}" id="provider-{{.Def.Name}}">
+  <form hx-post="/sources/{{.Def.Name}}" hx-target="#provider-{{.Def.Name}}" hx-swap="outerHTML" method="post" action="/sources/{{.Def.Name}}">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <div class="provider-head">
+      <span class="handle" title="Drag to reorder" aria-hidden="true">⠿</span>
+      <h2>{{.Def.Label}}</h2>
+      {{if .Def.Implemented}}
+        <label class="switch"><input type="checkbox" name="enabled" {{if .Cfg.Enabled}}checked{{end}}> Enabled</label>
+      {{else}}
+        <span class="badge muted">adapter arrives in a later phase</span>
+      {{end}}
+      <span class="spacer"></span>
+      <button type="button" class="icon" title="Move up" aria-label="Move {{.Def.Label}} up" {{if .First}}disabled{{end}}
+        hx-post="/sources/{{.Def.Name}}/move?dir=up" hx-target="#provider-list" hx-swap="outerHTML">↑</button>
+      <button type="button" class="icon" title="Move down" aria-label="Move {{.Def.Label}} down" {{if .Last}}disabled{{end}}
+        hx-post="/sources/{{.Def.Name}}/move?dir=down" hx-target="#provider-list" hx-swap="outerHTML">↓</button>
+    </div>
+    <p class="muted">{{.Def.Description}} {{if .Def.SignupURL}}<a href="{{.Def.SignupURL}}" target="_blank" rel="noopener noreferrer">Docs ↗</a>{{end}}</p>
+    {{if .Error}}<p class="flash bad" role="alert">{{.Error}}</p>{{end}}
+    {{if .Saved}}<p class="flash ok" role="status">Saved.</p>{{end}}
+    <div class="grid2">
+      {{$c := .}}
+      {{range .Def.Fields}}
+        {{if .Secret}}
+          <label>{{.Label}}
+            <input type="password" name="{{.Key}}" autocomplete="off" placeholder="{{if has $c.SecretSet .Key}}•••••••• stored, leave empty to keep{{else}}not set{{end}}">
+            {{if has $c.SecretSet .Key}}<span class="check"><input type="checkbox" name="clear_{{.Key}}"> remove stored value</span>{{end}}
+          </label>
+        {{else}}
+          <label>{{.Label}}
+            <input name="{{.Key}}" value="{{get $c.Values .Key}}" placeholder="{{.Placeholder}}" autocomplete="off">
+            {{if .Help}}<small class="muted">{{.Help}}</small>{{end}}
+          </label>
+        {{end}}
+      {{end}}
+      <label>Rate limit (ms between requests)
+        <input type="number" name="rate_limit_ms" min="0" max="60000" step="1" value="{{.Cfg.RateLimitMs}}">
+        <small class="muted">Currently applied: {{ms .Status.Interval}} ms{{if eq .Def.Name "musicbrainz"}} (musicbrainz.org is never queried faster than 1000 ms){{end}}</small>
+      </label>
+      <label>Cache TTL (hours)
+        <input type="number" name="cache_ttl_hours" min="1" max="8760" step="any" value="{{hours .Cfg.CacheTTLSec}}">
+        <small class="muted">How long fetched data is reused before it is fetched again.</small>
+      </label>
+    </div>
+    <div class="actions">
+      <button type="submit" class="primary">Save</button>
+      <button type="button" hx-post="/sources/{{.Def.Name}}/test" hx-target="#test-{{.Def.Name}}" hx-swap="innerHTML" hx-indicator="#test-{{.Def.Name}}">Test connection</button>
+      <output id="test-{{.Def.Name}}" class="test-result"></output>
+      {{if .Status.Requests}}<span class="muted small">{{.Status.Requests}} requests, {{.Status.Failures}} failures{{if .Status.LastError}}; last error: {{.Status.LastError}}{{end}}</span>{{end}}
+    </div>
+  </form>
+</li>
+{{end}}
+
+{{define "test-result"}}<span class="badge {{if .OK}}ok{{else}}bad{{end}}">{{.Msg}}</span>{{end}}

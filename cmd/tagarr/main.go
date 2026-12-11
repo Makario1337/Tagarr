@@ -9,19 +9,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // TZ works in minimal images
 
+	"tagarr/internal/auth"
 	"tagarr/internal/config"
 	"tagarr/internal/db"
-	"tagarr/internal/httpx"
 	"tagarr/internal/providers"
-	"tagarr/internal/providers/musicbrainz"
-	"tagarr/internal/ratelimit"
 	"tagarr/internal/server"
 	"tagarr/internal/service"
+	"tagarr/internal/sources"
 	"tagarr/internal/store"
 )
 
@@ -34,6 +32,17 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		fmt.Println(version)
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "reset-auth" {
+		if err := resetAuth(); err != nil {
+			fmt.Fprintln(os.Stderr, "reset-auth:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 {
+		fmt.Fprintln(os.Stderr, "usage: tagarr [healthcheck|version|reset-auth]")
+		os.Exit(2)
 	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "err", err)
@@ -72,13 +81,38 @@ func newLogger(level, format string) (*slog.Logger, *slog.LevelVar) {
 	return slog.New(h), lv
 }
 
+// resetAuth deletes the web UI accounts and sessions; the next visit shows first-run setup again.
+// Run inside the container: docker exec tagarr tagarr reset-auth
+func resetAuth() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log, _ := newLogger("warn", "text")
+	// Same user as the server, or SQLite's -wal/-shm files could end up owned by root.
+	if err := dropPrivileges(cfg, log); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	database, err := db.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	if err := store.New(database).DeleteAllUsers(ctx); err != nil {
+		return err
+	}
+	fmt.Println("All web UI accounts and sessions were removed. Open Tagarr in a browser to create a new admin account.")
+	return nil
+}
+
 func run() error {
 	server.Version = version
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	log, _ := newLogger(cfg.LogLevel, cfg.LogFormat)
+	log, levelVar := newLogger(cfg.LogLevel, cfg.LogFormat)
 	slog.SetDefault(log)
 
 	if err := dropPrivileges(cfg, log); err != nil {
@@ -98,22 +132,18 @@ func run() error {
 	defer database.Close()
 	st := store.New(database)
 
-	ua := "Tagarr/" + version + " ( self-hosted Lidarr metadata server )"
-	if cfg.MBContact != "" {
-		ua = "Tagarr/" + version + " ( " + cfg.MBContact + " )"
-	} else {
-		log.Warn("TAGARR_MB_CONTACT is not set: MusicBrainz asks for contact info (URL or e-mail) in the User-Agent")
+	if cfg.MBContact == "" {
+		log.Info("tip: set a contact (URL or e-mail) for MusicBrainz on the Sources page; MusicBrainz asks for it in the User-Agent")
 	}
-	mbRate := time.Duration(cfg.MBRateMs) * time.Millisecond
-	if cfg.MBRateMs < 0 {
-		mbRate = 1100 * time.Millisecond // official server: ~1 req/s
-		if cfg.MBURL != "" && !strings.Contains(cfg.MBURL, "musicbrainz.org") {
-			mbRate = 0 // own mirror
-		}
+	proxies, err := auth.ParseProxies(cfg.TrustedProxies)
+	if err != nil {
+		return err
 	}
-	mbClient := httpx.New(ratelimit.New(mbRate), ua, 30*time.Second)
-	mb := musicbrainz.New(cfg.MBURL, mbClient, log.With("provider", "musicbrainz"))
-	reg := providers.NewRegistry(providers.Entry{Provider: mb, Enabled: true, Priority: 0})
+	reg := providers.NewRegistry()
+	src := sources.NewManager(st, reg, log, version)
+	if err := src.Init(ctx, sources.Seed{MBURL: cfg.MBURL, MBContact: cfg.MBContact, MBRateMs: cfg.MBRateMs}); err != nil {
+		return fmt.Errorf("providers: %w", err)
+	}
 
 	scfg := service.DefaultConfig()
 	scfg.OnDemandBudget = cfg.OnDemandBudget
@@ -121,13 +151,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	svc.ProviderTTL = src.CacheTTL
 	if err := svc.CheckIDs(ctx); err != nil {
 		return err
 	}
 	q := service.NewMemQueue(svc, log)
 	svc.Queue = q
 
-	srv := server.New(svc, st, log)
+	srv, err := server.New(ctx, svc, st, log, server.Options{
+		Sources: src, LevelVar: levelVar, Proxies: proxies, InsecureCookies: cfg.DisableSecure,
+		EnvAuthMode: cfg.MetadataAuth, EnvAPIKey: cfg.MetadataAPIKey,
+	})
+	if err != nil {
+		return err
+	}
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           srv.Handler(),

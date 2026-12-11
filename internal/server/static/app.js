@@ -1,0 +1,58 @@
+// Tagarr UI helpers. Loaded as a separate file so the Content-Security-Policy can forbid inline scripts.
+(function () {
+  "use strict";
+  var csrf = function () {
+    var m = document.querySelector('meta[name="csrf-token"]');
+    return m ? m.content : "";
+  };
+
+  // Drag and drop ordering of the provider cards. Only the handle starts a drag so the inputs stay usable.
+  var dragged = null;
+  document.addEventListener("mousedown", function (e) {
+    var h = e.target.closest && e.target.closest(".provider .handle");
+    if (h) h.closest(".provider").setAttribute("draggable", "true");
+  });
+  document.addEventListener("dragstart", function (e) {
+    var li = e.target.closest && e.target.closest(".provider");
+    if (!li) return;
+    dragged = li;
+    li.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", li.dataset.name);
+  });
+  document.addEventListener("dragover", function (e) {
+    if (!dragged) return;
+    var over = e.target.closest && e.target.closest(".provider");
+    if (!over || over === dragged || over.parentNode !== dragged.parentNode) return;
+    e.preventDefault();
+    var r = over.getBoundingClientRect();
+    var after = e.clientY > r.top + r.height / 2;
+    over.parentNode.insertBefore(dragged, after ? over.nextSibling : over);
+  });
+  document.addEventListener("drop", function (e) {
+    if (dragged) e.preventDefault();
+  });
+  document.addEventListener("dragend", function () {
+    if (!dragged) return;
+    var list = dragged.parentNode;
+    dragged.classList.remove("dragging");
+    dragged.removeAttribute("draggable");
+    dragged = null;
+    var body = new URLSearchParams();
+    list.querySelectorAll(".provider").forEach(function (li) { body.append("names", li.dataset.name); });
+    // htmx.ajax swaps the re-rendered list (fresh priorities and arrow states) in place.
+    if (window.htmx) {
+      htmx.ajax("POST", "/sources/order", { target: "#provider-list", swap: "outerHTML", values: { names: body.getAll("names") }, headers: { "X-CSRF-Token": csrf() } });
+    }
+  });
+
+  // Click a URL to copy it.
+  document.addEventListener("click", function (e) {
+    var c = e.target.closest && e.target.closest("code.copy");
+    if (!c || !navigator.clipboard) return;
+    navigator.clipboard.writeText(c.textContent).then(function () {
+      c.classList.add("copied");
+      c.title = "Copied";
+    });
+  });
+})();

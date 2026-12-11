@@ -1,0 +1,6 @@
+{{define "content"}}
+<h1>Sources</h1>
+<p class="muted">Providers are asked in this order; for every field the first provider with a value wins (manual overrides always win).
+Drag a card by its handle or use the arrows to change the priority. Credentials are stored in the database under <code>/config</code>.</p>
+{{template "source-list" .Data}}
+{{end}}

@@ -1,0 +1,66 @@
+{{define "content"}}
+<h1>Settings</h1>
+
+<section class="card">
+  <h2>Lidarr metadata API</h2>
+  {{template "metadata-urls" .Data.URLs}}
+  <form method="post" action="/settings/metadata" class="stack">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <fieldset {{if .Data.ModeLocked}}disabled{{end}}>
+      <legend>Who may use the metadata API</legend>
+      <label class="radio"><input type="radio" name="mode" value="lan" {{if eq .Data.URLs.Mode "lan"}}checked{{end}}>
+        <span><b>Local network</b>: private, loopback and link-local addresses without a key; everyone else needs the key.</span></label>
+      <label class="radio"><input type="radio" name="mode" value="key" {{if eq .Data.URLs.Mode "key"}}checked{{end}}>
+        <span><b>API key</b>: every request must carry the key (use the URL with the key in Lidarr).</span></label>
+      <label class="radio"><input type="radio" name="mode" value="open" {{if eq .Data.URLs.Mode "open"}}checked{{end}}>
+        <span><b>Open</b>: anyone who can reach this port.</span></label>
+      {{if .Data.ModeLocked}}<p class="muted">Set by <code>TAGARR_METADATA_AUTH</code>.</p>{{else}}<button type="submit">Save access mode</button>{{end}}
+    </fieldset>
+  </form>
+  <form method="post" action="/settings/apikey" class="inline">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>API key <input readonly value="{{.Data.URLs.Key}}" class="mono" size="34"></label>
+    {{if .Data.KeyLocked}}<span class="muted">Set by <code>TAGARR_METADATA_API_KEY</code>.</span>
+    {{else}}<button type="submit" class="danger">Generate new key</button>{{end}}
+  </form>
+</section>
+
+<section class="card">
+  <h2>Account</h2>
+  <form method="post" action="/settings/account" class="grid2">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Username <input name="username" required maxlength="64" value="{{.Data.Username}}" autocomplete="username"></label>
+    <label>Current password <input type="password" name="current_password" required autocomplete="current-password"></label>
+    <label>New password <input type="password" name="new_password" minlength="8" autocomplete="new-password" placeholder="leave empty to keep"></label>
+    <label>Confirm new password <input type="password" name="confirm" minlength="8" autocomplete="new-password"></label>
+    <div><button type="submit">Update account</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Logging</h2>
+  <form method="post" action="/settings/loglevel" class="inline">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>Log level
+      <select name="level">
+        {{$cur := .Data.LogLevel}}
+        <option value="debug" {{if eq $cur "debug"}}selected{{end}}>debug</option>
+        <option value="info" {{if eq $cur "info"}}selected{{end}}>info</option>
+        <option value="warn" {{if eq $cur "warn"}}selected{{end}}>warn</option>
+        <option value="error" {{if eq $cur "error"}}selected{{end}}>error</option>
+      </select>
+    </label>
+    <button type="submit">Apply</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Cache</h2>
+  <p>{{.Data.SearchCache}} cached search results. Clearing also forgets remembered "not found" answers.
+  Fetched metadata and your edits are kept: refresh an artist to fetch it again.</p>
+  <form method="post" action="/settings/cache">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <button type="submit">Clear caches</button>
+  </form>
+</section>
+{{end}}

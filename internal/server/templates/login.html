@@ -1,0 +1,12 @@
+{{define "content"}}
+<section class="card auth">
+  <h1><img src="/static/icon.svg" alt="" width="28" height="28"> Tagarr</h1>
+  <form method="post" action="/login">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <input type="hidden" name="next" value="{{.Data.Next}}">
+    <label>Username <input name="username" autocomplete="username" required autofocus value="{{.Data.Username}}"></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit" class="primary">Log in</button>
+  </form>
+</section>
+{{end}}

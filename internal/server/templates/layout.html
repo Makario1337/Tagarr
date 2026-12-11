@@ -1,0 +1,38 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
+<meta name="csrf-token" content="{{.CSRF}}">
+<title>{{.Title}} · Tagarr</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+{{if .User}}
+<header class="top">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="22" height="22"> Tagarr</a>
+  <nav>
+    <a href="/" {{if eq .Active "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+    <a href="/sources" {{if eq .Active "sources"}}aria-current="page"{{end}}>Sources</a>
+    <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
+  </nav>
+  <form method="post" action="/logout" class="logout">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <span class="muted">{{.User.Username}}</span>
+    <button class="link" type="submit">Log out</button>
+  </form>
+</header>
+{{end}}
+<main class="{{if not .User}}narrow{{end}}">
+  {{if .Flash}}<p class="flash ok" role="status">{{.Flash}}</p>{{end}}
+  {{if .Error}}<p class="flash bad" role="alert">{{.Error}}</p>{{end}}
+  {{template "content" .}}
+</main>
+<footer class="muted">Tagarr {{.Version}}</footer>
+</body>
+</html>{{end}}

@@ -20,9 +20,8 @@ import (
 	"tagarr/internal/db"
 	"tagarr/internal/httpx"
 	"tagarr/internal/providers"
-	"tagarr/internal/providers/musicbrainz"
-	"tagarr/internal/ratelimit"
 	"tagarr/internal/service"
+	"tagarr/internal/sources"
 	"tagarr/internal/store"
 )
 
@@ -85,13 +84,17 @@ func (f *fakeMB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type stack struct {
-	srv   *httptest.Server
-	mb    *fakeMB
-	svc   *service.Service
-	store *store.Store
+	srv     *httptest.Server
+	mb      *fakeMB
+	svc     *service.Service
+	store   *store.Store
+	server  *Server
+	sources *sources.Manager
 }
 
-func newStack(t testing.TB) *stack {
+func newStack(t testing.TB) *stack { return newStackWith(t, nil) }
+
+func newStackWith(t testing.TB, optFn func(*Options)) *stack {
 	t.Helper()
 	ctx := context.Background()
 	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
@@ -106,19 +109,31 @@ func newStack(t testing.TB) *stack {
 	mbSrv := httptest.NewServer(fmb)
 	t.Cleanup(mbSrv.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	client := httpx.New(ratelimit.New(0), "TagarrTest/1", 10*time.Second)
-	client.MaxAttempts = 1
-	client.BaseBackoff = time.Millisecond
-	mb := musicbrainz.New(mbSrv.URL+"/ws/2", client, log)
-	reg := providers.NewRegistry(providers.Entry{Provider: mb, Enabled: true, Priority: 0})
+	reg := providers.NewRegistry()
+	src := sources.NewManager(st, reg, log, "test")
+	src.ClientHook = func(c *httpx.Client) {
+		c.MaxAttempts = 1
+		c.BaseBackoff = time.Millisecond
+	}
+	if err := src.Init(ctx, sources.Seed{MBURL: mbSrv.URL + "/ws/2", MBRateMs: 0}); err != nil {
+		t.Fatal(err)
+	}
 	svc, err := service.New(st, reg, log, service.DefaultConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(svc, st, log)
+	svc.ProviderTTL = src.CacheTTL
+	opts := Options{Sources: src, LevelVar: new(slog.LevelVar)}
+	if optFn != nil {
+		optFn(&opts)
+	}
+	s, err := New(ctx, svc, st, log, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &stack{srv: ts, mb: fmb, svc: svc, store: st}
+	return &stack{srv: ts, mb: fmb, svc: svc, store: st, server: s, sources: src}
 }
 
 func (s *stack) get(t testing.TB, path string) (int, http.Header, []byte) {
