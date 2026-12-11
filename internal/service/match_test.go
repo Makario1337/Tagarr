@@ -369,3 +369,17 @@ func TestProviderOriginArtistIsNeverMatchedToMusicBrainz(t *testing.T) {
 		t.Error("an MBID entity was absorbed")
 	}
 }
+
+func TestAlbumFetchedAfterMatchingQueuesItsProviders(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, q := newMatchSvc(t)
+	artistRes(t, svc, artistMBID)
+	if _, err := svc.MatchJob(ctx, store.Artist, artistMBID, ids.SourceDeezer); err != nil {
+		t.Fatal(err)
+	}
+	q.jobs = nil
+	albumRes(t, svc, albumMBID) // Lidarr asks for Dummy after the artist was matched
+	if !contains(q.jobs, "refresh album "+albumMBID+" deezer") {
+		t.Errorf("queued %v", q.jobs)
+	}
+}

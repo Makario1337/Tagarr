@@ -164,6 +164,7 @@ func (s *Service) fetchOnDemand(ctx context.Context, t, id string) ([]byte, erro
 	if t == store.Artist {
 		s.queueMatches(context.WithoutCancel(ctx), newID, PriorityMatch)
 	}
+	s.queueMatchedRefreshes(context.WithoutCancel(ctx), t, newID, provider)
 
 	if newID != id {
 		// The upstream merged this entity into another one: remember the old ID and redirect (Lidarr follows and
@@ -177,6 +178,25 @@ func (s *Service) fetchOnDemand(ctx context.Context, t, id string) ([]byte, erro
 		return nil, &RedirectError{NewID: newID}
 	}
 	return s.render(ctx, t, id)
+}
+
+// queueMatchedRefreshes fetches the data of the providers matched to an entity that was just fetched from its origin
+// (an album linked while its artist was matched, before Lidarr asked for it).
+func (s *Service) queueMatchedRefreshes(ctx context.Context, t, id, origin string) {
+	if s.Queue == nil {
+		return
+	}
+	provs, err := s.RefreshProviders(ctx, t, id)
+	if err != nil {
+		return
+	}
+	recs, _ := s.Store.SourceRecords(ctx, t, id)
+	for _, p := range provs {
+		if p == origin || hasProvider(recs, p) {
+			continue
+		}
+		_ = s.Queue.EnqueueRefresh(ctx, t, id, p, PriorityMatch)
+	}
 }
 
 func (s *Service) upstreamErr(ctx context.Context, t, id, provider string, err error) error {
