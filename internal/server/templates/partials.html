@@ -444,3 +444,14 @@ through Lidarr's API (see the README). Use one of these URLs, with the host name
   </form>
 </section>
 {{end}}
+
+{{/* The Jobs count in the sidebar (navState), refreshed every few seconds. */}}
+{{define "nav-jobs"}}{{if .Paused}}<span class="pill warn" title="Worker paused">paused</span>
+{{- else if .Failed}}<span class="pill bad" title="Failed jobs">{{.Failed}}</span>
+{{- else if .Busy}}<span class="pill" title="Jobs running or ready">{{.Busy}}</span>{{end}}{{end}}
+
+{{/* The dashboard's jobs tile (dashData), refreshed every few seconds. */}}
+{{define "jobs-tile"}}<a class="stat link-tile {{if .Paused}}tone-warn{{else if .Jobs.failed}}tone-bad{{end}}" href="/jobs"
+  hx-get="/partials/jobs-tile" hx-trigger="every 5s, tagarr:visible from:document" hx-swap="outerHTML" data-poll><span class="stat-icon">{{if .Paused}}{{template "icon" "pause"}}{{else}}{{template "icon" "jobs"}}{{end}}</span>
+    <span class="num">{{add .Jobs.running .Jobs.queued}}</span><span>jobs pending</span>
+    <small class="muted">{{if .Paused}}worker paused{{else if .Jobs.failed}}{{.Jobs.failed}} failed{{else}}refresh every {{.Interval}} h{{end}}</small></a>{{end}}

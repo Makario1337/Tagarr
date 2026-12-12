@@ -20,9 +20,7 @@
     <a href="/" {{if eq .Active "dashboard"}}aria-current="page"{{end}}>{{template "icon" "dashboard"}}<span>Dashboard</span></a>
     <a href="/artists" {{if eq .Active "artists"}}aria-current="page"{{end}}>{{template "icon" "artists"}}<span>Artists</span></a>
     <a href="/jobs" {{if eq .Active "jobs"}}aria-current="page"{{end}}>{{template "icon" "jobs"}}<span>Jobs</span>
-      {{if .Nav.Paused}}<span class="pill warn" title="Worker paused">paused</span>
-      {{else if .Nav.Failed}}<span class="pill bad" title="Failed jobs">{{.Nav.Failed}}</span>
-      {{else if .Nav.Busy}}<span class="pill" title="Jobs running or ready">{{.Nav.Busy}}</span>{{end}}</a>
+      {{if .Nav.Worker}}<span class="nav-live" hx-get="/partials/nav-jobs" hx-trigger="every 5s, tagarr:visible from:document" hx-swap="innerHTML" data-poll>{{template "nav-jobs" .Nav}}</span>{{end}}</a>
     <a href="/sources" {{if eq .Active "sources"}}aria-current="page"{{end}}>{{template "icon" "sources"}}<span>Sources</span></a>
     <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Settings</span></a>
   </nav>

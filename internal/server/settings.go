@@ -44,7 +44,7 @@ func (rt *runtime) metadataAuth() (mode, key string) {
 func (s *Server) loadSettings(ctx context.Context) error {
 	mode := s.Opts.EnvAuthMode
 	if mode == "" {
-		mode = s.Store.SettingOr(ctx, keyMetadataAuth, AuthLAN)
+		mode = s.Store.SettingOr(ctx, keyMetadataAuth, AuthKey)
 	}
 	key := s.Opts.EnvAPIKey
 	if key == "" {

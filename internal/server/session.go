@@ -171,9 +171,15 @@ func (s *Server) checkCSRF(next http.Handler) http.Handler {
 
 // securityHeaders for UI pages. img-src allows any http(s) origin: images are shown straight from their
 // upstream URLs (Tagarr never downloads or proxies them).
-func securityHeaders(next http.Handler) http.Handler {
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		if s.Opts.Proxies.IsHTTPS(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https: http: data:; style-src 'self'; script-src 'self'; "+
 			"connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")

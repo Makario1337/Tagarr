@@ -52,7 +52,7 @@ svg.i { flex: none; vertical-align: -.2em; }
 .nav a { display: flex; align-items: center; gap: .7rem; padding: .55rem .7rem; border-radius: 9px; color: var(--muted); font-weight: 550; }
 .nav a:hover { background: var(--nav-hover); color: var(--fg); text-decoration: none; }
 .nav a[aria-current=page] { background: var(--accent-soft); color: var(--accent); }
-.nav a span:first-of-type { flex: 1; }
+.nav a > span:first-of-type { flex: 1; }
 .pill { font-size: .72rem; font-weight: 700; padding: .05rem .45rem; border-radius: 99px; background: var(--accent); color: var(--accent-fg); }
 .pill.warn { background: var(--warn-bg); color: var(--warn); }
 .pill.bad { background: var(--bad); color: #fff; }
@@ -277,8 +277,8 @@ ol.providers { list-style: none; padding: 0; margin: 0; }
   .brand span { display: none; }
   .nav { flex-direction: row; flex: 1; overflow-x: auto; }
   .nav a { padding: .45rem .6rem; }
-  .nav a span:first-of-type { display: none; }
-  .nav a[aria-current=page] span:first-of-type { display: inline; }
+  .nav a > span:first-of-type { display: none; }
+  .nav a[aria-current=page] > span:first-of-type { display: inline; }
   .who { border: 0; padding: 0; }
   .who-name, .version, .avatar { display: none; }
   main { padding: 1.1rem 1rem 2rem; }

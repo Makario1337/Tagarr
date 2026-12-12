@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 // ErrExists is returned when creating the first user although one exists already.
@@ -147,16 +148,29 @@ func (s *Store) ProviderConfigs(ctx context.Context) ([]ProviderConfig, error) {
 		if err := jsonUnmarshal([]byte(raw), &c.Settings); err != nil {
 			return nil, err
 		}
+		if s.Secrets != nil {
+			for k, v := range c.Settings {
+				if SecretProviderFields[k] {
+					if c.Settings[k], err = s.Secrets.Open(v); err != nil {
+						return nil, fmt.Errorf("provider %s, %s: %w", c.Name, k, err)
+					}
+				}
+			}
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) SaveProviderConfig(ctx context.Context, c ProviderConfig) error {
-	if c.Settings == nil {
-		c.Settings = map[string]string{}
+	stored := map[string]string{}
+	for k, v := range c.Settings {
+		if SecretProviderFields[k] && s.Secrets != nil {
+			v = s.Secrets.Seal(v)
+		}
+		stored[k] = v
 	}
-	raw, err := jsonMarshal(c.Settings)
+	raw, err := jsonMarshal(stored)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"tagarr/internal/config"
 	"tagarr/internal/db"
 	"tagarr/internal/providers"
+	"tagarr/internal/secret"
 	"tagarr/internal/server"
 	"tagarr/internal/service"
 	"tagarr/internal/sources"
@@ -34,6 +36,10 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "genkey" {
+		fmt.Println(secret.GenerateKey())
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "reset-auth" {
 		if err := resetAuth(); err != nil {
 			fmt.Fprintln(os.Stderr, "reset-auth:", err)
@@ -42,7 +48,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: tagarr [healthcheck|version|reset-auth]")
+		fmt.Fprintln(os.Stderr, "usage: tagarr [healthcheck|version|genkey|reset-auth]")
 		os.Exit(2)
 	}
 	if err := run(); err != nil {
@@ -116,9 +122,14 @@ func run() error {
 	log, levelVar := newLogger(cfg.LogLevel, cfg.LogFormat)
 	slog.SetDefault(log)
 
+	box, err := secret.New(cfg.SecretKey)
+	if err != nil {
+		return err
+	}
 	if err := dropPrivileges(cfg, log); err != nil {
 		return err
 	}
+	syscall.Umask(0o077) // the database holds credentials: new files are readable by Tagarr's user only
 	if err := os.MkdirAll(cfg.ConfigDir, 0o750); err != nil {
 		return fmt.Errorf("config dir: %w", err)
 	}
@@ -131,7 +142,19 @@ func run() error {
 		return err
 	}
 	defer database.Close()
+	for _, f := range []string{cfg.DBPath, cfg.DBPath + "-wal", cfg.DBPath + "-shm"} {
+		if err := os.Chmod(f, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn("can't restrict database file permissions", "file", f, "err", err)
+		}
+	}
 	st := store.New(database)
+	st.Secrets = box
+	if err := st.InitSecrets(ctx, cfg.ResetSecrets); err != nil {
+		return err
+	}
+	if cfg.ResetSecrets {
+		log.Warn("TAGARR_RESET_SECRETS is set: credentials encrypted with another key were deleted; remove the variable")
+	}
 
 	if cfg.MBContact == "" {
 		log.Info("tip: set a contact (URL or e-mail) for MusicBrainz on the Sources page; MusicBrainz asks for it in the User-Agent")
@@ -162,8 +185,13 @@ func run() error {
 	}
 	svc.Queue = wk
 
+	deviceKey, err := box.Derive("tagarr trusted browser v1")
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(ctx, svc, st, log, server.Options{
-		Sources: src, LevelVar: levelVar, Proxies: proxies, InsecureCookies: cfg.DisableSecure,
+		DeviceKey: deviceKey,
+		Sources:   src, LevelVar: levelVar, Proxies: proxies, InsecureCookies: cfg.DisableSecure,
 		EnvAuthMode: cfg.MetadataAuth, EnvAPIKey: cfg.MetadataAPIKey, Worker: wk,
 	})
 	if err != nil {

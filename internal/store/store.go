@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"tagarr/internal/secret"
 )
 
 // Entity types used in generic tables.
@@ -29,8 +31,11 @@ type DBTX interface {
 type Store struct {
 	DB  *sql.DB
 	Now func() time.Time
-	q   DBTX
-	tx  *sql.Tx
+	// Secrets encrypts credentials at rest (secret settings and provider credential fields). Nil stores them in
+	// plain text (tests).
+	Secrets *secret.Box
+	q       DBTX
+	tx      *sql.Tx
 }
 
 func New(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now, q: db} }
@@ -45,10 +50,21 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
-	return v, err == nil, err
+	if err != nil {
+		return "", false, err
+	}
+	if SecretSettings[key] && s.Secrets != nil {
+		if v, err = s.Secrets.Open(v); err != nil {
+			return "", false, fmt.Errorf("setting %s: %w", key, err)
+		}
+	}
+	return v, true, nil
 }
 
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	if SecretSettings[key] && s.Secrets != nil {
+		value = s.Secrets.Seal(value)
+	}
 	_, err := s.q.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
@@ -573,7 +589,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(st *Store) error) error {
 		return fn(s)
 	}
 	return s.Tx(ctx, func(tx *sql.Tx) error {
-		return fn(&Store{DB: s.DB, Now: s.Now, q: tx, tx: tx})
+		return fn(&Store{DB: s.DB, Now: s.Now, Secrets: s.Secrets, q: tx, tx: tx})
 	})
 }
 

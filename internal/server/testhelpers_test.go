@@ -129,6 +129,11 @@ func newStackWith(t testing.TB, optFn func(*Options)) *stack {
 	if err := wk.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Tests call the metadata API from 127.0.0.1 without a key, as an install from before key mode became the
+	// default (TestNewInstallRequiresKey covers the new default).
+	if err := st.SetSetting(ctx, keyMetadataAuth, AuthLAN); err != nil {
+		t.Fatal(err)
+	}
 	opts := Options{Sources: src, LevelVar: new(slog.LevelVar), Worker: wk}
 	if optFn != nil {
 		optFn(&opts)

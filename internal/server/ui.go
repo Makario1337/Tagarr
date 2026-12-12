@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -195,15 +196,45 @@ func (s *Server) newPage(w http.ResponseWriter, r *http.Request, title, active s
 	p := &page{Title: title, Active: active, CSRF: s.csrfToken(w, r), Version: Version, Data: data}
 	if cur := currentUser(r); cur != nil {
 		p.User = cur.User
-		if s.Opts.Worker != nil {
-			p.Nav.Worker, p.Nav.Paused = true, s.Opts.Worker.Settings().Paused
-			if c, err := s.Store.JobCounts(r.Context()); err == nil {
-				p.Nav.Busy = c[store.JobRunning] + c[store.JobQueued] - c["waiting"]
-				p.Nav.Failed = c[store.JobFailed]
-			}
-		}
+		p.Nav = s.navState(r.Context())
 	}
 	return p
+}
+
+func (s *Server) navState(ctx context.Context) navState {
+	var n navState
+	if s.Opts.Worker != nil {
+		n.Worker, n.Paused = true, s.Opts.Worker.Settings().Paused
+		if c, err := s.Store.JobCounts(ctx); err == nil {
+			n.Busy = c[store.JobRunning] + c[store.JobQueued] - c["waiting"]
+			n.Failed = c[store.JobFailed]
+		}
+	}
+	return n
+}
+
+// jobsTile fills the dashboard's jobs tile.
+func (s *Server) jobsTile(ctx context.Context, d *dashData) {
+	if s.Opts.Worker == nil {
+		return
+	}
+	set := s.Opts.Worker.Settings()
+	d.Worker, d.Paused, d.Interval = true, set.Paused, int(set.Interval/time.Hour)
+	d.Jobs, _ = s.Store.JobCounts(ctx)
+}
+
+func (s *Server) handleNavJobsPartial(w http.ResponseWriter, r *http.Request) {
+	s.fragment(w, "nav-jobs", s.navState(r.Context()))
+}
+
+func (s *Server) handleJobsTilePartial(w http.ResponseWriter, r *http.Request) {
+	d := &dashData{}
+	s.jobsTile(r.Context(), d)
+	if !d.Worker {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.fragment(w, "jobs-tile", d)
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p *page) {
@@ -237,13 +268,14 @@ func (s *Server) fragment(w http.ResponseWriter, name string, data any) {
 	_, _ = buf.WriteTo(w)
 }
 
+// serverError logs the details and shows a generic message (errors can name files, SQL or internal URLs).
 func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
 	s.Log.Error("ui request failed", "path", r.URL.Path, "err", err)
-	http.Error(w, "internal error: "+err.Error(), http.StatusInternalServerError)
+	http.Error(w, "internal error: see Tagarr's log for details", http.StatusInternalServerError)
 }
 
 func (s *Server) uiRoutes(r chi.Router) {
-	r.Use(securityHeaders)
+	r.Use(s.securityHeaders)
 	r.Group(func(r chi.Router) {
 		r.Use(s.checkCSRF)
 		r.Get("/setup", s.handleSetup)
@@ -256,6 +288,8 @@ func (s *Server) uiRoutes(r chi.Router) {
 		r.Get("/", s.handleDashboard)
 		s.jobRoutes(r)
 		r.Get("/partials/requests", s.handleRequestsPartial)
+		r.Get("/partials/nav-jobs", s.handleNavJobsPartial)
+		r.Get("/partials/jobs-tile", s.handleJobsTilePartial)
 		r.Post("/logout", s.handleLogout)
 
 		r.Get("/sources", s.handleSources)
@@ -344,6 +378,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	s.trustDevice(w, r, &store.User{ID: id, PasswordHash: hash})
 	redirect(w, r, "/")
 }
 
@@ -366,17 +401,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := s.Opts.Proxies.ClientIP(r)
 	p := s.newPage(w, r, "Log in", "", &credsForm{Username: user, Next: next})
 
+	u, err := s.Store.UserByName(r.Context(), user)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	limIP, limUser := s.limitKeys(r, u, user)
 	// Checked before the expensive hash: floods can't burn CPU.
-	if ok, wait := s.limiter.Allowed(ip, user); !ok {
+	if ok, wait := s.limiter.Allowed(limIP, limUser); !ok {
 		s.Log.Warn("login rate limited", "user", user, "client", ip)
 		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
 		p.Error = fmt.Sprintf("Too many failed attempts. Try again in %d minutes.", int(wait.Minutes())+1)
 		s.render(w, http.StatusTooManyRequests, "login", p)
-		return
-	}
-	u, err := s.Store.UserByName(r.Context(), user)
-	if err != nil {
-		s.serverError(w, r, err)
 		return
 	}
 	ok := false
@@ -387,17 +423,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		s.limiter.Fail(ip, user)
+		s.limiter.Fail(limIP, limUser)
 		s.Log.Warn("failed login", "user", user, "client", ip)
 		p.Error = "Wrong username or password."
 		s.render(w, http.StatusUnauthorized, "login", p)
 		return
 	}
+	s.limiter.Success(limIP, limUser)
 	s.limiter.Success(ip, user)
 	if err := s.startSession(r.Context(), w, r, u.ID); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
+	s.trustDevice(w, r, u)
 	s.Log.Info("login", "user", u.Username, "client", ip)
 	redirect(w, r, next)
 }
@@ -477,11 +515,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := &dashData{Stats: st, Providers: s.providerRows(), Requests: reqs, URLs: s.metadataURLs(r)}
-	if s.Opts.Worker != nil {
-		set := s.Opts.Worker.Settings()
-		data.Worker, data.Paused, data.Interval = true, set.Paused, int(set.Interval/time.Hour)
-		data.Jobs, _ = s.Store.JobCounts(r.Context())
-	}
+	s.jobsTile(r.Context(), data)
 	s.render(w, http.StatusOK, "dashboard", s.newPage(w, r, "Dashboard", "dashboard", data))
 }
 
@@ -531,7 +565,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) *page {
 	case "cache":
 		p.Flash = "Search cache and remembered not-found answers cleared."
 	case "lidarr":
-		p.Flash = "Lidarr connection saved and tested: " + r.URL.Query().Get("v") + "."
+		p.Flash = "Lidarr connection saved and tested."
 	case "lidarr-off":
 		p.Flash = "Lidarr disconnected."
 	}
@@ -553,13 +587,13 @@ func (s *Server) handleSettingsAccount(w http.ResponseWriter, r *http.Request) {
 	cur := currentUser(r)
 	user := strings.TrimSpace(r.PostFormValue("username"))
 	curPW, newPW, confirm := r.PostFormValue("current_password"), r.PostFormValue("new_password"), r.PostFormValue("confirm")
-	ip := s.Opts.Proxies.ClientIP(r)
-	if ok, _ := s.limiter.Allowed(ip, cur.User.Username); !ok {
+	limIP, limUser := s.limitKeys(r, cur.User, cur.User.Username)
+	if ok, _ := s.limiter.Allowed(limIP, limUser); !ok {
 		s.settingsError(w, r, "Too many failed attempts, try again later.")
 		return
 	}
 	if ok, err := auth.VerifyPassword(cur.User.PasswordHash, curPW); err != nil || !ok {
-		s.limiter.Fail(ip, cur.User.Username)
+		s.limiter.Fail(limIP, limUser)
 		s.settingsError(w, r, "The current password is wrong.")
 		return
 	}
@@ -595,6 +629,8 @@ func (s *Server) handleSettingsAccount(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	// The password is part of the trusted-browser signature: re-trust this browser, the others lose it.
+	s.trustDevice(w, r, &store.User{ID: cur.User.ID, PasswordHash: hash})
 	s.Log.Info("account updated", "user", user, "password_changed", newPW != "")
 	redirect(w, r, "/settings?ok=account")
 }

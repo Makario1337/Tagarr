@@ -31,6 +31,9 @@ type Config struct {
 	MetadataAuth   string // open | lan | key
 	DisableSecure  bool   // don't set the Secure flag on cookies even behind TLS
 	TrustedProxies []string
+
+	SecretKey    string // TAGARR_SECRET_KEY: encrypts credentials in the database (required)
+	ResetSecrets bool   // TAGARR_RESET_SECRETS: delete credentials encrypted with another key instead of refusing to start
 }
 
 func env(k, def string) string {
@@ -64,6 +67,8 @@ func Load() (*Config, error) {
 		MetadataAPIKey: env("TAGARR_METADATA_API_KEY", ""),
 		MetadataAuth:   strings.ToLower(env("TAGARR_METADATA_AUTH", "")),
 		DisableSecure:  env("TAGARR_INSECURE_COOKIES", "") == "true",
+		SecretKey:      env("TAGARR_SECRET_KEY", ""),
+		ResetSecrets:   env("TAGARR_RESET_SECRETS", "") == "true",
 	}
 	var err error
 	if c.PUID, err = envInt("PUID", -1); err != nil {

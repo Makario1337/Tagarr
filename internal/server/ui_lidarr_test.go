@@ -67,10 +67,19 @@ func TestDeleteThroughLidarr(t *testing.T) {
 		t.Fatalf("wrong key: %d", resp.StatusCode)
 	}
 	resp, _ = u.post("/settings/lidarr", url.Values{"url": {ls.URL + "/"}, "api_key": {"lidarr-key"}})
-	expect(t, resp, http.StatusSeeOther, "/settings?ok=lidarr&v=Lidarr+3.1.6.5079")
+	expect(t, resp, http.StatusSeeOther, "/settings?ok=lidarr")
 	// An empty key keeps the stored one.
 	resp, _ = u.post("/settings/lidarr", url.Values{"url": {ls.URL}})
-	expect(t, resp, http.StatusSeeOther, "/settings?ok=lidarr&v=Lidarr+3.1.6.5079")
+	expect(t, resp, http.StatusSeeOther, "/settings?ok=lidarr")
+	// ... but not for another address: the stored key never goes anywhere else.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the stored key was sent to a new address: %s %s", r.Method, r.URL)
+	}))
+	defer other.Close()
+	resp, body = u.post("/settings/lidarr", url.Values{"url": {other.URL}})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "needed again whenever the address changes") {
+		t.Fatalf("new address without a key: %d", resp.StatusCode)
+	}
 	_, body = u.get("/artists/" + portisheadID)
 	if !strings.Contains(body, `name="delete_files"`) {
 		t.Error("no 'also delete files' choice")

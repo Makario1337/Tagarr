@@ -94,3 +94,52 @@ func TestJobsUI(t *testing.T) {
 		t.Fatal("anonymous refresh all accepted")
 	}
 }
+
+func TestLiveJobCounters(t *testing.T) {
+	ctx := context.Background()
+	s := newStack(t)
+	u := setupAdmin(t, s)
+
+	_, body := u.get("/")
+	for _, want := range []string{`hx-get="/partials/nav-jobs"`, `hx-get="/partials/jobs-tile"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard lacks %s", want)
+		}
+	}
+	_, body = u.get("/partials/nav-jobs")
+	if strings.Contains(body, "pill") {
+		t.Errorf("empty queue shows a count: %q", body)
+	}
+	for _, id := range []string{"a1", "a2"} {
+		if err := s.store.EnqueueJob(ctx, store.JobSpec{EntityType: store.Artist, EntityID: id, Provider: "deezer"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, body = u.get("/partials/nav-jobs")
+	if !strings.Contains(body, `title="Jobs running or ready">2<`) {
+		t.Errorf("nav count after queueing two jobs: %q", body)
+	}
+	resp, body := u.get("/partials/jobs-tile")
+	expect(t, resp, http.StatusOK, "")
+	if !strings.Contains(body, `<span class="num">2</span>`) {
+		t.Errorf("jobs tile: %q", body)
+	}
+	j, err := s.store.ClaimJob(ctx)
+	if err != nil || j == nil {
+		t.Fatal(j, err)
+	}
+	if err := s.store.FailJob(ctx, j.ID, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	_, body = u.get("/partials/nav-jobs")
+	if !strings.Contains(body, `class="pill bad" title="Failed jobs">1<`) {
+		t.Errorf("nav after a failure: %q", body)
+	}
+
+	// Logged out: no counts, the login redirect instead.
+	anon := newUIClient(t, s)
+	resp, body = anon.do("GET", "/partials/nav-jobs", nil, map[string]string{"HX-Request": "true"})
+	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("HX-Redirect") == "" || strings.Contains(body, "pill") {
+		t.Errorf("logged-out poll: %d %q", resp.StatusCode, resp.Header.Get("HX-Redirect"))
+	}
+}

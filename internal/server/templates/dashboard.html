@@ -8,11 +8,7 @@
     <span class="num">{{$d.Stats.LibraryArtists}}</span><span>artists in Lidarr</span><small class="muted">{{$d.Stats.Artists}} known · {{$d.Stats.ManualArtists}} manual</small></a>
   <div class="stat"><span class="stat-icon">{{template "icon" "disc"}}</span>
     <span class="num">{{$d.Stats.LibraryAlbums}}</span><span>albums in Lidarr</span><small class="muted">{{$d.Stats.Albums}} known · {{$d.Stats.ManualAlbums}} manual</small></div>
-  {{if $d.Worker}}
-  <a class="stat link-tile {{if $d.Paused}}tone-warn{{else if $d.Jobs.failed}}tone-bad{{end}}" href="/jobs"><span class="stat-icon">{{if $d.Paused}}{{template "icon" "pause"}}{{else}}{{template "icon" "jobs"}}{{end}}</span>
-    <span class="num">{{add $d.Jobs.running $d.Jobs.queued}}</span><span>jobs pending</span>
-    <small class="muted">{{if $d.Paused}}worker paused{{else if $d.Jobs.failed}}{{$d.Jobs.failed}} failed{{else}}refresh every {{$d.Interval}} h{{end}}</small></a>
-  {{end}}
+  {{if $d.Worker}}{{template "jobs-tile" $d}}{{end}}
   <div class="stat"><span class="stat-icon">{{template "icon" "activity"}}</span>
     <span class="num">{{$d.Stats.Requests24h}}</span><span>Lidarr requests</span><small class="muted">last 24 hours</small></div>
 </section>
@@ -41,7 +37,7 @@
 
 <section class="card">
   <h2>Recent Lidarr requests</h2>
-  <div hx-get="/partials/requests" hx-trigger="every 10s" hx-swap="innerHTML">
+  <div hx-get="/partials/requests" hx-trigger="every 10s, tagarr:visible from:document" hx-swap="innerHTML" data-poll>
     {{template "requests" $d.Requests}}
   </div>
 </section>

@@ -191,6 +191,106 @@ func TestLoginLogoutAndRateLimit(t *testing.T) {
 	if resp.Header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}
+
+	// A forged trusted-browser cookie doesn't help ...
+	forged := newUIClient(t, s)
+	forged.c.Jar.SetCookies(su, []*http.Cookie{{Name: deviceCookie, Value: strings.Repeat("0", 64)}})
+	forged.get("/login")
+	resp, _ = forged.post("/login", url.Values{"username": {"admin"}, "password": {"s3cret-pass"}})
+	expect(t, resp, http.StatusTooManyRequests, "")
+	// ... but a browser that logged in before isn't locked out by those failures ...
+	u.get("/login")
+	resp, _ = u.post("/login", url.Values{"username": {"admin"}, "password": {"s3cret-pass"}})
+	expect(t, resp, http.StatusSeeOther, "/")
+	var device *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == deviceCookie {
+			device = c
+		}
+	}
+	if device == nil || !device.HttpOnly || device.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("trusted-browser cookie: %+v", device)
+	}
+	// ... and a trusted browser's own failures still count against it.
+	u.get("/")
+	resp, _ = u.post("/logout", nil)
+	expect(t, resp, http.StatusSeeOther, "/login")
+	u.get("/login")
+	for i := 0; i < 10; i++ {
+		resp, _ = u.post("/login", url.Values{"username": {"admin"}, "password": {"nope-nope"}})
+		expect(t, resp, http.StatusUnauthorized, "")
+	}
+	resp, _ = u.post("/login", url.Values{"username": {"admin"}, "password": {"s3cret-pass"}})
+	expect(t, resp, http.StatusTooManyRequests, "")
+}
+
+func TestPasswordChangeRevokesTrustedBrowsers(t *testing.T) {
+	s := newStack(t)
+	u := setupAdmin(t, s)
+	other := newUIClient(t, s)
+	other.get("/login")
+	resp, _ := other.post("/login", url.Values{"username": {"admin"}, "password": {"s3cret-pass"}})
+	expect(t, resp, http.StatusSeeOther, "/")
+	usr, _ := s.store.UserByName(context.Background(), "admin")
+	req := httptest.NewRequest("GET", "/", nil)
+	for _, c := range other.c.Jar.Cookies(mustURL(s.srv.URL)) {
+		req.AddCookie(c)
+	}
+	if !s.server.trustedDevice(req, usr) {
+		t.Fatal("browser not trusted after login")
+	}
+	u.get("/settings")
+	resp, _ = u.post("/settings/account", url.Values{"username": {"admin"}, "current_password": {"s3cret-pass"},
+		"new_password": {"n3w-password"}, "confirm": {"n3w-password"}})
+	expect(t, resp, http.StatusSeeOther, "/settings?ok=account")
+	usr, _ = s.store.UserByName(context.Background(), "admin")
+	if s.server.trustedDevice(req, usr) {
+		t.Fatal("old trusted-browser cookie still valid after a password change")
+	}
+	req = httptest.NewRequest("GET", "/", nil)
+	for _, c := range u.c.Jar.Cookies(mustURL(s.srv.URL)) {
+		req.AddCookie(c)
+	}
+	if !s.server.trustedDevice(req, usr) {
+		t.Fatal("the browser that changed the password lost its trust")
+	}
+}
+
+func TestNewInstallRequiresKey(t *testing.T) {
+	ctx := context.Background()
+	s := newStack(t)
+	if _, err := s.store.DB.ExecContext(ctx, `DELETE FROM settings WHERE key = 'metadata_auth'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.server.loadSettings(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if mode, _ := s.server.rt.metadataAuth(); mode != AuthKey {
+		t.Fatalf("new install mode %q, want key", mode)
+	}
+}
+
+func TestSecurityHeadersAndErrors(t *testing.T) {
+	s := newStackWith(t, func(o *Options) { o.Proxies, _ = auth.ParseProxies([]string{"127.0.0.1"}) })
+	u := setupAdmin(t, s)
+	resp, _ := u.get("/")
+	for _, h := range []string{"Content-Security-Policy", "Cross-Origin-Opener-Policy", "Permissions-Policy", "X-Frame-Options"} {
+		if resp.Header.Get(h) == "" {
+			t.Errorf("missing %s", h)
+		}
+	}
+	if resp.Header.Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS over plain http")
+	}
+	resp, _ = u.do("GET", "/", nil, map[string]string{"X-Forwarded-Proto": "https"})
+	if resp.Header.Get("Strict-Transport-Security") == "" {
+		t.Error("no HSTS over https")
+	}
+	// The flash text is fixed: a link can't make the page say something else.
+	_, body := u.get("/settings?ok=lidarr&v=Visit+evil.example")
+	if strings.Contains(body, "evil.example") {
+		t.Error("query text shown in the flash")
+	}
 }
 
 func TestCSRF(t *testing.T) {

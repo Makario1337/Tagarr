@@ -43,9 +43,13 @@ type Options struct {
 	EnvAuthMode     string         // TAGARR_METADATA_AUTH: wins over the UI setting
 	EnvAPIKey       string         // TAGARR_METADATA_API_KEY: wins over the UI setting
 	Worker          *worker.Worker // background refresh worker (may be nil in tests: the jobs page is then off)
+	DeviceKey       []byte         // signs trusted-browser cookies (derived from TAGARR_SECRET_KEY; random if nil)
 }
 
 func New(ctx context.Context, svc *service.Service, st *store.Store, log *slog.Logger, opts Options) (*Server, error) {
+	if len(opts.DeviceKey) == 0 {
+		opts.DeviceKey = []byte(auth.RandomToken(32))
+	}
 	s := &Server{Svc: svc, Store: st, Log: log, Opts: opts, limiter: auth.NewLoginLimiter(),
 		reqLog: make(chan store.RequestLogEntry, 512), started: time.Now()}
 	if err := s.loadSettings(ctx); err != nil {
@@ -99,7 +103,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.Store.DB.PingContext(ctx); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy", "error": err.Error()})
+		s.Log.Error("health check: database unreachable", "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy", "error": "database unreachable"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "uptime_seconds": int(time.Since(s.started).Seconds())})

@@ -19,7 +19,7 @@
 {{if not $d.Live.Enabled}}
 <section class="card"><p class="muted">The background worker is not running.</p></section>
 {{else}}
-<div hx-get="/partials/jobs" hx-trigger="every 3s" hx-swap="innerHTML">
+<div hx-get="/partials/jobs" hx-trigger="every 3s, tagarr:visible from:document" hx-swap="innerHTML" data-poll>
   {{template "jobs-live" $d.Live}}
 </div>
 

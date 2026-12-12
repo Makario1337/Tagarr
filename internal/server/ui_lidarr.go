@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"tagarr/internal/lidarrapi"
@@ -20,7 +19,7 @@ func (s *Server) lidarrClient(ctx context.Context) service.LidarrDeleter {
 }
 
 // handleSettingsLidarr saves (after testing) or removes the connection to Lidarr's own API. An empty key keeps the
-// stored one.
+// stored one while the address stays the same.
 func (s *Server) handleSettingsLidarr(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if r.PostFormValue("disconnect") != "" {
@@ -35,7 +34,8 @@ func (s *Server) handleSettingsLidarr(w http.ResponseWriter, r *http.Request) {
 	}
 	u := strings.TrimRight(strings.TrimSpace(r.PostFormValue("url")), "/")
 	key := strings.TrimSpace(r.PostFormValue("api_key"))
-	if key == "" {
+	if key == "" && u == s.Store.SettingOr(ctx, keyLidarrURL, "") {
+		// Only for the same address: otherwise a stolen session could send the stored key to its own server.
 		key = s.Store.SettingOr(ctx, keyLidarrKey, "")
 	}
 	if err := lidarrapi.ValidURL(u); err != nil {
@@ -43,7 +43,7 @@ func (s *Server) handleSettingsLidarr(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if key == "" {
-		s.settingsError(w, r, "Enter Lidarr's API key (Lidarr: Settings → General → Security).")
+		s.settingsError(w, r, "Enter Lidarr's API key (Lidarr: Settings → General → Security). It is needed again whenever the address changes.")
 		return
 	}
 	st, err := lidarrapi.New(u, key).Test(ctx)
@@ -58,5 +58,5 @@ func (s *Server) handleSettingsLidarr(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.Log.Info("lidarr connected", "url", u, "version", st.Version)
-	redirect(w, r, "/settings?ok=lidarr&v="+url.QueryEscape(st.AppName+" "+st.Version))
+	redirect(w, r, "/settings?ok=lidarr")
 }

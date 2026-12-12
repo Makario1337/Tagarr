@@ -87,6 +87,15 @@
     if (!form.querySelector("tr.new-row[hidden]")) b.hidden = true;
   });
 
+  // Live counters ([data-poll]) don't poll in a background tab and refresh as soon as it is shown again.
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    var el = e.detail && e.detail.elt;
+    if (document.hidden && el && el.hasAttribute && el.hasAttribute("data-poll")) e.preventDefault();
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) document.dispatchEvent(new CustomEvent("tagarr:visible"));
+  });
+
   // Click a URL to copy it.
   document.addEventListener("click", function (e) {
     var c = e.target.closest && e.target.closest("code.copy");

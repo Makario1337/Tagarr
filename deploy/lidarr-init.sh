@@ -4,7 +4,13 @@
 set -eu
 
 LIDARR_URL="${LIDARR_URL:-http://lidarr:8686}"
-TAGARR_METADATA_URL="${TAGARR_METADATA_URL:-http://tagarr:8689/api/v0.4}"
+# Tagarr requires its metadata API key by default: with TAGARR_METADATA_API_KEY the URL carries it.
+TAGARR_METADATA_BASE="${TAGARR_METADATA_BASE:-http://tagarr:8689}"
+if [ -n "${TAGARR_METADATA_API_KEY:-}" ]; then
+  TAGARR_METADATA_URL="${TAGARR_METADATA_URL:-${TAGARR_METADATA_BASE}/k/${TAGARR_METADATA_API_KEY}/api/v0.4}"
+else
+  TAGARR_METADATA_URL="${TAGARR_METADATA_URL:-${TAGARR_METADATA_BASE}/api/v0.4}"
+fi
 KEY="${LIDARR_API_KEY:?LIDARR_API_KEY is required}"
 MUSIC_DIR="${MUSIC_DIR:-/music}"
 
@@ -34,7 +40,7 @@ case "$current" in
       new=$(printf '%s' "$cfg" | sed -E "0,/\\{/s##{\"metadataSource\": \"${TAGARR_METADATA_URL}\",#")
     fi
     api -X PUT --data "$new" "${LIDARR_URL}/api/v1/config/metadataprovider" >/dev/null
-    echo "lidarr-init: metadata source set to ${TAGARR_METADATA_URL}"
+    echo "lidarr-init: metadata source set to ${TAGARR_METADATA_URL%%/k/*}..."
     ;;
   *)
     echo "lidarr-init: metadata source already set (${current%%/k/*}...), leaving it alone"

@@ -10,6 +10,7 @@ Last.fm, and with your own edits on top.
 ## Quick start (test stack)
 
 ```sh
+cp .env.example .env   # then fill in TAGARR_SECRET_KEY and TAGARR_METADATA_API_KEY (openssl rand -hex 32)
 docker compose up -d
 ```
 
@@ -27,7 +28,7 @@ Lidarr's metadata URL is a database setting that its UI doesn't show. Set it thr
 ```sh
 LIDARR=http://localhost:8686; KEY=<Lidarr API key from Settings → General>
 curl -s -H "X-Api-Key: $KEY" $LIDARR/api/v1/config/metadataprovider \
-  | jq '.metadataSource="http://<tagarr-host>:8689/api/v0.4"' \
+  | jq '.metadataSource="http://<tagarr-host>:8689/k/<tagarr-api-key>/api/v0.4"' \
   | curl -s -X PUT -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' -d @- $LIDARR/api/v1/config/metadataprovider
 ```
 
@@ -41,8 +42,8 @@ Lidarr's requests don't use the web UI login. Settings → *Lidarr metadata API*
 
 | Mode | |
 |---|---|
-| `lan` (default) | clients on loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) and link-local addresses need no key; everyone else needs it |
-| `key` | every request needs the API key |
+| `key` (default) | every request needs the API key |
+| `lan` | clients on loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) and link-local addresses need no key; everyone else needs it (the default before 1.1.0: installs from then keep it until you change it) |
 | `open` | anyone who can reach the port |
 
 Lidarr can't send custom headers, so the key goes into the URL path:
@@ -51,7 +52,28 @@ Rejected requests get `401` (never `404`, which would make Lidarr delete artists
 update the URL in Lidarr.
 
 Behind a reverse proxy, set `TAGARR_TRUSTED_PROXIES` so the client address (for `lan` mode and login rate
-limiting) and HTTPS (for `Secure` cookies) are taken from `X-Forwarded-For` / `X-Forwarded-Proto`.
+limiting) and HTTPS (for `Secure` cookies and HSTS) are taken from `X-Forwarded-For` / `X-Forwarded-Proto`. Without
+it, every request through the proxy looks like it comes from the proxy's (usually private) address: don't use `lan`
+mode behind a proxy unless `TAGARR_TRUSTED_PROXIES` is set.
+
+## Security
+
+- **Secret key.** `TAGARR_SECRET_KEY` (required, at least 32 characters: `openssl rand -hex 32` or
+  `docker run --rm ghcr.io/makario1337/tagarr genkey`) encrypts the credentials Tagarr stores: Lidarr's API key,
+  provider tokens and secrets, and the metadata API key (AES-256-GCM). The key itself is never stored, so a copy
+  of the database alone doesn't reveal them. Credentials from older versions are encrypted on the first start.
+  Tagarr refuses to start with a different key than the database was encrypted with. If the key is lost, start
+  once with `TAGARR_RESET_SECRETS=true` and the new key: the stored credentials are deleted (everything else
+  stays), enter them again and remove the variable.
+- **Web UI login.** Passwords are hashed with argon2id; sessions are random tokens (only their hash is stored),
+  with CSRF protection, `HttpOnly`/`SameSite` cookies, and `Secure` + HSTS over HTTPS. Failed logins are limited
+  per address (10) and per username (5) within 15 minutes. A browser that has logged in before gets a signed
+  *trusted-browser* cookie: its failures count against that browser only, so others failing as your username
+  can't lock you out of it. Changing the password logs out other sessions and revokes the other browsers' trust.
+- **Lidarr connection.** Changing Lidarr's address in Settings needs the API key again, so the stored key is never
+  sent to a new address.
+- **Files.** The database in `/config` is readable by Tagarr's user only (`0600`).
+- **First-run setup** is open to whoever reaches Tagarr first: create the admin account before exposing it.
 
 ## Web UI
 
@@ -59,6 +81,7 @@ limiting) and HTTPS (for `Secure` cookies) are taken from `X-Forwarded-For` / `X
 - **Artists**: everything Tagarr knows, with thumbnails; each artist and album page shows when it was last
   refreshed, when the next refresh is due and any queued or running job for it. Images are external URLs the
   browser loads directly: Tagarr never downloads or stores image files.
+- The **Jobs** count in the sidebar and the dashboard's jobs tile update every few seconds (not in background tabs).
 - **Jobs**: the background worker (see *Background refreshes*): running, queued, failed and recently finished jobs
   (updated live), *Pause*/*Resume*, *Refresh all*, *Retry all* failed jobs, and the refresh settings.
 - **Sources**: per provider enable, priority (drag the handle or use the arrows), credentials, rate limit and
@@ -237,6 +260,8 @@ after that the UI value is used.
 | `TAGARR_MB_URL` | `https://musicbrainz.org/ws/2` | *first run*: or a self-hosted MusicBrainz mirror |
 | `TAGARR_MB_CONTACT` | empty | *first run*: your e-mail or URL for the MusicBrainz User-Agent |
 | `TAGARR_MB_RATE_MS` | 1100 (official), 0 (mirror) | *first run*: spacing between MusicBrainz requests |
+| `TAGARR_SECRET_KEY` | **required** | encrypts stored credentials, at least 32 characters (see *Security*) |
+| `TAGARR_RESET_SECRETS` | `false` | `true`: delete credentials encrypted with another key instead of refusing to start |
 | `TAGARR_METADATA_AUTH` | unset | `open`, `lan` or `key`; when set it overrides the UI setting (shown read-only) |
 | `TAGARR_METADATA_API_KEY` | unset | fixed API key; when set it overrides the UI and can't be regenerated there |
 | `TAGARR_TRUSTED_PROXIES` | unset | comma-separated IPs/CIDRs of reverse proxies |
@@ -251,6 +276,9 @@ with the container stopped (`docker compose stop tagarr`, copy the whole `/confi
 `tagarr.db-wal`/`-shm` files, start again). Restoring is copying it back. Losing the database is not fatal for
 MusicBrainz artists (they are fetched again), but manual artists, edits and match decisions are gone, and manual
 artists Lidarr has would then answer 503 until restored.
+
+Keep `TAGARR_SECRET_KEY` with the backup, but stored separately (e.g. in a password manager): without it the
+credentials in the backup can't be read (see *Security*).
 
 ## Development
 
@@ -276,10 +304,9 @@ gh release create v1.0.1 --generate-notes
   Lidarr re-matches such albums by itself.
 - Without a Lidarr connection, an artist or manual album that Lidarr has fetched can't be deleted in Tagarr (see
   *Deleting*).
-- Provider credentials and Lidarr's API key are stored unencrypted in the SQLite database in `/config`: protect and back up that
-  directory accordingly.
 - Login rate limiting also counts failures per username: someone who can reach the login page can lock the admin
-  out for up to 15 minutes. Keep the web UI on your LAN or behind a reverse proxy with its own protection.
+  out of browsers that never logged in before for up to 15 minutes (trusted browsers keep working). Keep the web
+  UI on your LAN or behind a reverse proxy with its own protection where possible.
 - Provider request/failure counters on the dashboard reset when provider settings are saved or Tagarr restarts.
 - Matching is per provider and needs the origin's album list: artists that come from Deezer, Spotify or Discogs (a
   search hit Lidarr added) are not matched to MusicBrainz automatically; manual artists aren't matched at all

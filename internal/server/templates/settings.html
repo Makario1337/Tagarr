@@ -9,9 +9,9 @@
     <fieldset {{if .Data.ModeLocked}}disabled{{end}}>
       <legend>Who may use the metadata API</legend>
       <label class="radio"><input type="radio" name="mode" value="lan" {{if eq .Data.URLs.Mode "lan"}}checked{{end}}>
-        <span><b>Local network</b>: private, loopback and link-local addresses without a key; everyone else needs the key.</span></label>
+        <span><b>Local network</b>: private, loopback and link-local addresses without a key; everyone else needs the key. Behind a reverse proxy only with <code>TAGARR_TRUSTED_PROXIES</code> set, or every request looks local.</span></label>
       <label class="radio"><input type="radio" name="mode" value="key" {{if eq .Data.URLs.Mode "key"}}checked{{end}}>
-        <span><b>API key</b>: every request must carry the key (use the URL with the key in Lidarr).</span></label>
+        <span><b>API key</b> (recommended): every request must carry the key (use the URL with the key in Lidarr).</span></label>
       <label class="radio"><input type="radio" name="mode" value="open" {{if eq .Data.URLs.Mode "open"}}checked{{end}}>
         <span><b>Open</b>: anyone who can reach this port.</span></label>
       {{if .Data.ModeLocked}}<p class="muted">Set by <code>TAGARR_METADATA_AUTH</code>.</p>{{else}}<button type="submit">Save access mode</button>{{end}}

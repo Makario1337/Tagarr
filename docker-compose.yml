@@ -5,6 +5,7 @@
 #   Tagarr: http://localhost:8689    Lidarr: http://localhost:8686
 # All state lives in ./data. The Lidarr part is a TEST setup: its login is disabled (Auth Method "External")
 # and it is only published on 127.0.0.1. Don't expose it like this.
+# Secrets come from ./.env (copy .env.example and fill it in; .env is not committed).
 
 x-ids: &ids
   PUID: "1000"
@@ -20,6 +21,10 @@ services:
       <<: *ids
       # MusicBrainz asks clients to identify themselves: put your e-mail address or a URL here.
       TAGARR_MB_CONTACT: ""
+      # Encrypts the credentials stored in the database. Required; keep it safe and keep it the same.
+      TAGARR_SECRET_KEY: ${TAGARR_SECRET_KEY:?set TAGARR_SECRET_KEY in .env, see .env.example}
+      # Optional fixed metadata API key (lets lidarr-init give Lidarr the right URL).
+      TAGARR_METADATA_API_KEY: ${TAGARR_METADATA_API_KEY:-}
     volumes:
       - ./data/tagarr:/config
     ports:
@@ -53,7 +58,8 @@ services:
       <<: *ids
       LIDARR_URL: http://lidarr:8686
       LIDARR_API_KEY: 74616761727274657374737461636b31
-      TAGARR_METADATA_URL: http://tagarr:8689/api/v0.4
+      TAGARR_METADATA_BASE: http://tagarr:8689
+      TAGARR_METADATA_API_KEY: ${TAGARR_METADATA_API_KEY:-}
     volumes:
       - ./deploy/lidarr-init.sh:/lidarr-init.sh:ro
       - ./data/music:/music
