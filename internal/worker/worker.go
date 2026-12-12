@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -601,7 +602,8 @@ func (w *Worker) runJob(ctx context.Context, j *store.Job) {
 	log := w.Log.With("job", j.ID, "type", j.EntityType, "id", j.EntityID, "provider", j.Provider, "attempt", j.Attempts)
 	var ue *httpx.UnreachableError
 	unreachable := err != nil && ctx.Err() == nil && errors.As(err, &ue)
-	if !unreachable && ctx.Err() == nil {
+	// Only a job that reached the provider ends an outage (a skipped job made no request).
+	if !unreachable && ctx.Err() == nil && !strings.Contains(note, "skipped") {
 		if o, ended := w.markReachable(j.Provider); ended {
 			w.Log.Info("provider reachable again", "provider", j.Provider, "after", w.St.Now().Sub(o.Since).Round(time.Second).String())
 		}
@@ -618,7 +620,7 @@ func (w *Worker) runJob(ctx context.Context, j *store.Job) {
 		o := w.markUnreachable(j.Provider, ue)
 		wait := o.Until.Sub(w.St.Now())
 		if o.Tries == 1 {
-			w.Log.Warn("provider unreachable; its jobs wait", "provider", j.Provider, "reason", ue.Reason, "err", err, "retry_in", wait.String())
+			w.Log.Warn("provider unreachable; its jobs wait", "provider", j.Provider, "reason", ue.Reason, "cause", ue.Err, "retry_in", wait.String())
 		} else {
 			log.Debug("provider still unreachable", "tries", o.Tries, "retry_in", wait.String())
 		}

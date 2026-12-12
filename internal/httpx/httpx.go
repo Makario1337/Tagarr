@@ -37,26 +37,45 @@ func (e *UnreachableError) Error() string   { return e.Host + " unreachable: " +
 func (e *UnreachableError) Unwrap() error   { return e.Err }
 func (e *UnreachableError) Is(t error) bool { return t == ErrUnreachable }
 
-// unreachable classifies a transport error from http.Client.Do.
+// unreachable classifies a transport error from http.Client.Do. Only failures before a connection exists count
+// (DNS, refused, no route, connect timeout): the provider or the network is down. A timeout or reset after
+// connecting is specific to that request (e.g. a slow lookup) and stays an ordinary failure (nil).
 func unreachable(req *http.Request, err error) *UnreachableError {
-	reason := "network error"
+	var reason string
 	var dns *net.DNSError
-	var ne net.Error
+	var op *net.OpError
 	switch {
 	case errors.As(err, &dns):
 		reason = "DNS lookup failed"
-	case errors.Is(err, syscall.ECONNREFUSED):
-		reason = "connection refused"
-	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
-		reason = "no route to host"
-	case errors.As(err, &ne) && ne.Timeout():
-		reason = "timed out"
+	case errors.As(err, &op) && op.Op == "dial":
+		switch {
+		case errors.Is(err, syscall.ECONNREFUSED):
+			reason = "connection refused"
+		case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+			reason = "no route to host"
+		case op.Timeout():
+			reason = "connection timed out"
+		default:
+			reason = "can't connect"
+		}
+	default:
+		return nil
 	}
 	host := ""
 	if req != nil && req.URL != nil {
 		host = req.URL.Hostname()
 	}
 	return &UnreachableError{Host: host, Reason: reason, Err: err}
+}
+
+// DialTimeout bounds connecting, well below the request timeout: a connection that can't be made (e.g. a VPN
+// dropping packets) is recognised as such instead of as a slow answer.
+const DialTimeout = 10 * time.Second
+
+func newTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: DialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	return t
 }
 
 // StatusError is a non-2xx answer that was not retried away.
@@ -90,7 +109,7 @@ type Client struct {
 
 func New(limiter *ratelimit.Limiter, userAgent string, timeout time.Duration) *Client {
 	return &Client{
-		HTTP:        &http.Client{Timeout: timeout},
+		HTTP:        &http.Client{Timeout: timeout, Transport: newTransport()},
 		Limiter:     limiter,
 		UserAgent:   userAgent,
 		BaseBackoff: time.Second,
@@ -141,7 +160,11 @@ func (c *Client) Do(ctx context.Context, build func(ctx context.Context) (*http.
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			lastErr = unreachable(req, err)
+			if ue := unreachable(req, err); ue != nil {
+				lastErr = ue
+			} else {
+				lastErr = err
+			}
 		} else {
 			body, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 			resp.Body.Close()

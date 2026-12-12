@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -40,5 +41,24 @@ func TestUnreachableIsClassified(t *testing.T) {
 	})
 	if !errors.As(err, &ue) || ue.Reason != "DNS lookup failed" {
 		t.Fatalf("DNS failure: %v", err)
+	}
+
+	// Connected but slow: an ordinary failure of that request, not an outage.
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	c2 := New(nil, "test", 100*time.Millisecond)
+	c2.MaxAttempts, c2.BaseBackoff = 1, time.Millisecond
+	_, err = c2.Do(context.Background(), func(ctx context.Context) (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, http.MethodGet, slow.URL, nil)
+	})
+	if err == nil || errors.Is(err, ErrUnreachable) {
+		t.Fatalf("a slow answer must not count as unreachable: %v", err)
 	}
 }

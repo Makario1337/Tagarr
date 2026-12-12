@@ -207,7 +207,12 @@ func (s *Service) upstreamErr(ctx context.Context, t, id, provider string, err e
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w: %s did not answer in time", ErrUnavailable, provider)
 	}
-	s.Log.Warn("upstream fetch failed", "type", t, "id", id, "provider", provider, "err", err)
+	var ue *httpx.UnreachableError
+	if errors.As(err, &ue) {
+		s.Log.Warn("upstream fetch failed", "type", t, "id", id, "provider", provider, "err", err, "cause", ue.Err)
+	} else {
+		s.Log.Warn("upstream fetch failed", "type", t, "id", id, "provider", provider, "err", err)
+	}
 	return fmt.Errorf("%w: %s: %w", ErrUnavailable, provider, err)
 }
 
