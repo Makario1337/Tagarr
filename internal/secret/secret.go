@@ -32,6 +32,10 @@ type Box struct {
 
 // New derives the encryption key from the user's secret.
 func New(key string) (*Box, error) {
+	if key == "" {
+		return nil, errors.New("TAGARR_SECRET_KEY is required: it encrypts the credentials Tagarr stores. Set it to a long random " +
+			"string (`openssl rand -hex 32` or `tagarr genkey`), keep it safe and don't change it; see README, Security")
+	}
 	if len(key) < MinKeyLength {
 		return nil, fmt.Errorf("TAGARR_SECRET_KEY must be at least %d characters (generate one with `tagarr genkey` or `openssl rand -hex 32`)", MinKeyLength)
 	}

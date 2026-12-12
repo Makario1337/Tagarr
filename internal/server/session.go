@@ -86,8 +86,8 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 			target := "/login"
 			if n, err := s.Store.UserCount(r.Context()); err == nil && n == 0 {
 				target = "/setup"
-			} else if r.Method == http.MethodGet && r.URL.Path != "/" {
-				target += "?next=" + url.QueryEscape(r.URL.RequestURI())
+			} else if next := loginNext(r); next != "" {
+				target += "?next=" + url.QueryEscape(next)
 			}
 			redirect(w, r, target)
 			return
@@ -101,6 +101,25 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userCtxKey{}, cur)))
 	})
+}
+
+// loginNext is where to return after logging in: the page asked for, or for an HTMX request (a live counter
+// polling after the session ended) the page it came from, never the fragment URL.
+func loginNext(r *http.Request) string {
+	next := r.URL.RequestURI()
+	if r.Header.Get("HX-Request") == "true" {
+		u, err := url.Parse(r.Header.Get("HX-Current-URL"))
+		if err != nil || u.Path == "" {
+			return ""
+		}
+		next = u.RequestURI()
+	} else if r.Method != http.MethodGet {
+		return ""
+	}
+	if next = safeNext(next); next == "/" || strings.HasPrefix(next, "/partials/") {
+		return ""
+	}
+	return next
 }
 
 // redirect works for normal and HTMX requests.

@@ -43,7 +43,7 @@ Lidarr's requests don't use the web UI login. Settings → *Lidarr metadata API*
 | Mode | |
 |---|---|
 | `key` (default) | every request needs the API key |
-| `lan` | clients on loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) and link-local addresses need no key; everyone else needs it (the default before 1.1.0: installs from then keep it until you change it) |
+| `lan` | clients on loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) and link-local addresses need no key; everyone else needs it (the former default: installs created before key mode became the default keep it until you change it) |
 | `open` | anyone who can reach the port |
 
 Lidarr can't send custom headers, so the key goes into the URL path:

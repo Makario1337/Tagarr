@@ -138,8 +138,13 @@ func TestLiveJobCounters(t *testing.T) {
 
 	// Logged out: no counts, the login redirect instead.
 	anon := newUIClient(t, s)
-	resp, body = anon.do("GET", "/partials/nav-jobs", nil, map[string]string{"HX-Request": "true"})
-	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("HX-Redirect") == "" || strings.Contains(body, "pill") {
+	resp, body = anon.do("GET", "/partials/nav-jobs", nil, map[string]string{"HX-Request": "true",
+		"HX-Current-URL": s.srv.URL + "/artists?q=tream"})
+	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("HX-Redirect") != "/login?next=%2Fartists%3Fq%3Dtream" || strings.Contains(body, "pill") {
 		t.Errorf("logged-out poll: %d %q", resp.StatusCode, resp.Header.Get("HX-Redirect"))
+	}
+	resp, _ = anon.do("GET", "/partials/nav-jobs", nil, map[string]string{"HX-Request": "true"})
+	if loc := resp.Header.Get("HX-Redirect"); loc != "/login" {
+		t.Errorf("logged-out poll without a current page: %q", loc)
 	}
 }
