@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"tagarr/internal/httpx"
 	"tagarr/internal/service"
 	"tagarr/internal/store"
 )
@@ -94,6 +95,7 @@ type Worker struct {
 
 	mu       sync.Mutex
 	settings Settings
+	outages  map[string]*Outage // providers that can't be reached
 	active   int
 	lastScan time.Time
 	scanned  int
@@ -116,6 +118,7 @@ func New(svc *service.Service, log *slog.Logger, ttl func(string) time.Duration)
 		JobTimeout: 10 * time.Minute, Poll: 5 * time.Second, ScheduleEvery: time.Minute, PruneEvery: time.Hour,
 		Backoff:  DefaultBackoff,
 		settings: Settings{Interval: DefaultInterval, Concurrency: DefaultConcurrency},
+		outages:  map[string]*Outage{},
 		wake:     make(chan struct{}, 1),
 		done:     make(chan struct{}, MaxConcurrency),
 	}
@@ -321,12 +324,13 @@ type Status struct {
 	Active      int       // jobs running in this process
 	LastScan    time.Time // last scheduler pass
 	LastScanned int       // entities it looked at
+	Outages     []Outage  // providers that can't be reached
 }
 
 func (w *Worker) Status() Status {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return Status{Settings: w.settings, Active: w.active, LastScan: w.lastScan, LastScanned: w.scanned}
+	return Status{Settings: w.settings, Active: w.active, LastScan: w.lastScan, LastScanned: w.scanned, Outages: w.outagesLocked()}
 }
 
 // Schedule queues refresh jobs for library entities whose refresh is due. A provider whose stored data is younger
@@ -528,6 +532,15 @@ func (w *Worker) sleepFor(ctx context.Context) time.Duration {
 // Dispatch starts queued jobs until the concurrency limit is reached or nothing is runnable. It returns the
 // number of jobs started.
 func (w *Worker) Dispatch(ctx context.Context) int {
+	// Jobs queued for an unreachable provider since its last try (by Lidarr or the scheduler) wait with the rest.
+	now := w.St.Now()
+	for _, o := range w.Outages() {
+		if o.Until.After(now) {
+			if _, err := w.St.DelayProviderJobs(ctx, o.Provider, o.Until.Unix()); err != nil && ctx.Err() == nil {
+				w.Log.Warn("delaying jobs of an unreachable provider failed", "provider", o.Provider, "err", err)
+			}
+		}
+	}
 	started := 0
 	for ctx.Err() == nil {
 		w.mu.Lock()
@@ -586,6 +599,13 @@ func (w *Worker) runJob(ctx context.Context, j *store.Job) {
 	// Record the outcome even while shutting down.
 	bg := context.WithoutCancel(ctx)
 	log := w.Log.With("job", j.ID, "type", j.EntityType, "id", j.EntityID, "provider", j.Provider, "attempt", j.Attempts)
+	var ue *httpx.UnreachableError
+	unreachable := err != nil && ctx.Err() == nil && errors.As(err, &ue)
+	if !unreachable && ctx.Err() == nil {
+		if o, ended := w.markReachable(j.Provider); ended {
+			w.Log.Info("provider reachable again", "provider", j.Provider, "after", w.St.Now().Sub(o.Since).Round(time.Second).String())
+		}
+	}
 	switch {
 	case err == nil:
 		log.Debug("job done", "ms", time.Since(start).Milliseconds(), "note", note)
@@ -593,6 +613,18 @@ func (w *Worker) runJob(ctx context.Context, j *store.Job) {
 	case ctx.Err() != nil:
 		log.Info("job interrupted by shutdown; it will run again after the restart")
 		err = w.St.RequeueJob(bg, j.ID)
+	case unreachable:
+		// No answer at all: the provider (or the network) is down, not this job. Wait without using an attempt.
+		o := w.markUnreachable(j.Provider, ue)
+		wait := o.Until.Sub(w.St.Now())
+		if o.Tries == 1 {
+			w.Log.Warn("provider unreachable; its jobs wait", "provider", j.Provider, "reason", ue.Reason, "err", err, "retry_in", wait.String())
+		} else {
+			log.Debug("provider still unreachable", "tries", o.Tries, "retry_in", wait.String())
+		}
+		if err = w.St.PostponeJob(bg, j.ID, o.Until.Unix(), ue.Error()); err == nil {
+			_, err = w.St.DelayProviderJobs(bg, j.Provider, o.Until.Unix())
+		}
 	case errors.Is(err, service.ErrGoneUpstream) || j.Attempts >= j.MaxAttempts:
 		log.Warn("job failed", "err", err)
 		err = w.St.FailJob(bg, j.ID, errText(err))

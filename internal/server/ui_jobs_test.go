@@ -148,3 +148,44 @@ func TestLiveJobCounters(t *testing.T) {
 		t.Errorf("logged-out poll without a current page: %q", loc)
 	}
 }
+
+func TestProviderOutageIsShown(t *testing.T) {
+	ctx := context.Background()
+	s := newStack(t)
+	u := setupAdmin(t, s)
+	s.get(t, "/api/v0.4/artist/"+portisheadID)
+
+	// MusicBrainz goes away: the refresh job waits instead of failing.
+	s.mbSrv.Close()
+	if _, err := s.worker.Enqueue(ctx, store.Artist, portisheadID, "musicbrainz", 0, "scheduled"); err != nil {
+		t.Fatal(err)
+	}
+	s.worker.Dispatch(ctx)
+	s.worker.Wait()
+	if f, _ := s.store.ListJobs(ctx, store.JobFailed, 10); len(f) != 0 {
+		t.Fatalf("job failed during an outage: %+v", f)
+	}
+	q, _ := s.store.ListJobs(ctx, store.JobQueued, 10)
+	if len(q) != 1 || q[0].Attempts != 0 || !strings.Contains(q[0].LastError, "unreachable: connection refused") {
+		t.Fatalf("queued = %+v", q)
+	}
+	_, body := u.get("/partials/jobs")
+	if !strings.Contains(body, "MusicBrainz is unreachable") || !strings.Contains(body, "connection refused") {
+		t.Errorf("jobs page doesn't explain the outage: %s", body)
+	}
+	// The sidebar only warns once it lasts.
+	_, body = u.get("/partials/nav-jobs")
+	if strings.Contains(body, "offline") {
+		t.Error("offline shown for a fresh outage")
+	}
+	later := time.Now().Add(3 * time.Minute)
+	s.store.Now = func() time.Time { return later }
+	_, body = u.get("/partials/nav-jobs")
+	if !strings.Contains(body, `title="MusicBrainz unreachable">offline<`) {
+		t.Errorf("nav during a lasting outage: %q", body)
+	}
+	_, body = u.get("/partials/jobs-tile")
+	if !strings.Contains(body, "MusicBrainz unreachable") || !strings.Contains(body, "tone-warn") {
+		t.Errorf("jobs tile during a lasting outage: %q", body)
+	}
+}

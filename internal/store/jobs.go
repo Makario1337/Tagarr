@@ -144,6 +144,25 @@ func (s *Store) RetryJobLater(ctx context.Context, id int64, runAfter int64, msg
 	return err
 }
 
+// PostponeJob queues a running job again without counting its attempt (its provider was unreachable: the job
+// itself didn't fail).
+func (s *Store) PostponeJob(ctx context.Context, id int64, runAfter int64, msg string) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE jobs SET state = 'queued', attempts = max(attempts - 1, 0), run_after = ?,
+		last_error = ?, updated_at = ? WHERE id = ?`, runAfter, msg, s.now(), id)
+	return err
+}
+
+// DelayProviderJobs makes a provider's queued jobs wait until at least runAfter (the provider is unreachable).
+func (s *Store) DelayProviderJobs(ctx context.Context, provider string, runAfter int64) (int, error) {
+	res, err := s.q.ExecContext(ctx, `UPDATE jobs SET run_after = ? WHERE state = 'queued' AND provider = ? AND run_after < ?`,
+		runAfter, provider, runAfter)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // FailJob gives up on a job.
 func (s *Store) FailJob(ctx context.Context, id int64, msg string) error {
 	now := s.now()

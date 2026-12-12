@@ -87,6 +87,7 @@ func (f *fakeMB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type stack struct {
 	srv     *httptest.Server
 	mb      *fakeMB
+	mbSrv   *httptest.Server
 	svc     *service.Service
 	store   *store.Store
 	server  *Server
@@ -144,7 +145,7 @@ func newStackWith(t testing.TB, optFn func(*Options)) *stack {
 	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &stack{srv: ts, mb: fmb, svc: svc, store: st, server: s, sources: src, worker: wk}
+	return &stack{srv: ts, mb: fmb, mbSrv: mbSrv, svc: svc, store: st, server: s, sources: src, worker: wk}
 }
 
 func (s *stack) get(t testing.TB, path string) (int, http.Header, []byte) {

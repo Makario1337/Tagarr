@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"tagarr/internal/ratelimit"
@@ -19,6 +21,43 @@ import (
 
 // ErrNotFound means the upstream answered 404: the entity does not exist there.
 var ErrNotFound = errors.New("not found upstream")
+
+// ErrUnreachable matches errors.Is for an UnreachableError: the request never got an answer (DNS, connection,
+// timeout), so the provider as a whole is likely down or the network is.
+var ErrUnreachable = errors.New("unreachable")
+
+// UnreachableError is a request that got no HTTP answer at all.
+type UnreachableError struct {
+	Host   string // e.g. musicbrainz.org
+	Reason string // short: "DNS lookup failed", "connection refused", "timed out", "network error"
+	Err    error
+}
+
+func (e *UnreachableError) Error() string   { return e.Host + " unreachable: " + e.Reason }
+func (e *UnreachableError) Unwrap() error   { return e.Err }
+func (e *UnreachableError) Is(t error) bool { return t == ErrUnreachable }
+
+// unreachable classifies a transport error from http.Client.Do.
+func unreachable(req *http.Request, err error) *UnreachableError {
+	reason := "network error"
+	var dns *net.DNSError
+	var ne net.Error
+	switch {
+	case errors.As(err, &dns):
+		reason = "DNS lookup failed"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		reason = "connection refused"
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		reason = "no route to host"
+	case errors.As(err, &ne) && ne.Timeout():
+		reason = "timed out"
+	}
+	host := ""
+	if req != nil && req.URL != nil {
+		host = req.URL.Hostname()
+	}
+	return &UnreachableError{Host: host, Reason: reason, Err: err}
+}
 
 // StatusError is a non-2xx answer that was not retried away.
 type StatusError struct {
@@ -102,7 +141,7 @@ func (c *Client) Do(ctx context.Context, build func(ctx context.Context) (*http.
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			lastErr = err
+			lastErr = unreachable(req, err)
 		} else {
 			body, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 			resp.Body.Close()

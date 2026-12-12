@@ -208,7 +208,7 @@ func (s *Service) upstreamErr(ctx context.Context, t, id, provider string, err e
 		return fmt.Errorf("%w: %s did not answer in time", ErrUnavailable, provider)
 	}
 	s.Log.Warn("upstream fetch failed", "type", t, "id", id, "provider", provider, "err", err)
-	return fmt.Errorf("%w: %s: %v", ErrUnavailable, provider, err)
+	return fmt.Errorf("%w: %s: %w", ErrUnavailable, provider, err)
 }
 
 // IngestArtist stores one provider's artist record, its links and its discography's album stubs.

@@ -183,6 +183,11 @@ Lidarr is always answered from Tagarr's database; a background worker keeps that
 - **Failures**: a failed attempt is retried after 1, 4, 16 and 64 minutes (backoff capped at 6 h), five attempts in
   all; then the job shows under *Failed* and the stored data stays as it was. Entities deleted upstream (or in
   Tagarr) fail at once without retries; Lidarr keeps being served the stored data, never a 404.
+- **Outages**: when a provider can't be reached at all (DNS lookup failed, connection refused, timed out), that's
+  not the job's fault: the job goes back to the queue without using an attempt, and all of that provider's jobs
+  wait 1, 2, 4, 8, then 15 minutes between tries until it answers again. The Jobs page explains the outage at
+  once; after two minutes the sidebar shows *offline* and the dashboard's jobs tile names the provider. Other
+  providers keep working, and Lidarr is still answered from the database.
 - **Restarts**: on a clean stop, running jobs go back to the queue without counting an attempt; after a crash they
   are re-queued at startup. Queued work and the pause state survive restarts.
 - **Pause**: nothing new starts (running jobs finish). Lidarr is still answered; an artist fetched for the first

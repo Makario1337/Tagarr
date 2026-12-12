@@ -22,6 +22,7 @@ import (
 	"tagarr/internal/match"
 	"tagarr/internal/service"
 	"tagarr/internal/store"
+	"tagarr/internal/worker"
 )
 
 //go:embed templates/*.html
@@ -186,10 +187,26 @@ type page struct {
 
 // navState is the worker summary in the sidebar.
 type navState struct {
-	Worker bool
-	Paused bool
-	Busy   int // jobs running or ready to run
-	Failed int
+	Worker  bool
+	Paused  bool
+	Busy    int // jobs running or ready to run
+	Failed  int
+	Offline string // "MusicBrainz unreachable: …" when a provider has been unreachable for a while
+}
+
+// offline describes the providers unreachable for longer than worker.OutageNotice ("" if none).
+func (s *Server) offline() string {
+	if s.Opts.Worker == nil {
+		return ""
+	}
+	var parts []string
+	now := s.Store.Now()
+	for _, o := range s.Opts.Worker.Outages() {
+		if now.Sub(o.Since) >= worker.OutageNotice {
+			parts = append(parts, service.ProviderLabel(o.Provider)+" unreachable")
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *Server) newPage(w http.ResponseWriter, r *http.Request, title, active string, data any) *page {
@@ -204,7 +221,7 @@ func (s *Server) newPage(w http.ResponseWriter, r *http.Request, title, active s
 func (s *Server) navState(ctx context.Context) navState {
 	var n navState
 	if s.Opts.Worker != nil {
-		n.Worker, n.Paused = true, s.Opts.Worker.Settings().Paused
+		n.Worker, n.Paused, n.Offline = true, s.Opts.Worker.Settings().Paused, s.offline()
 		if c, err := s.Store.JobCounts(ctx); err == nil {
 			n.Busy = c[store.JobRunning] + c[store.JobQueued] - c["waiting"]
 			n.Failed = c[store.JobFailed]
@@ -219,7 +236,7 @@ func (s *Server) jobsTile(ctx context.Context, d *dashData) {
 		return
 	}
 	set := s.Opts.Worker.Settings()
-	d.Worker, d.Paused, d.Interval = true, set.Paused, int(set.Interval/time.Hour)
+	d.Worker, d.Paused, d.Interval, d.Offline = true, set.Paused, int(set.Interval/time.Hour), s.offline()
 	d.Jobs, _ = s.Store.JobCounts(ctx)
 }
 
@@ -469,7 +486,8 @@ type dashData struct {
 	Jobs      map[string]int
 	Worker    bool
 	Paused    bool
-	Interval  int // hours
+	Interval  int    // hours
+	Offline   string // providers unreachable for a while
 }
 
 type metadataURLs struct {

@@ -743,3 +743,87 @@ func TestAlbumDetailsForArtistsOnlyInTagarr(t *testing.T) {
 		t.Errorf("queued %d album-details jobs, want 1", n)
 	}
 }
+
+func TestUnreachableProviderWaitsWithoutUsingAttempts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.addArtist(t, artistA, true)
+	e.addArtist(t, artistB, false)
+	down := &httpx.UnreachableError{Host: "musicbrainz.org", Reason: "DNS lookup failed", Err: errors.New("lookup musicbrainz.org: server misbehaving")}
+	e.mb.set(func(context.Context, string) (*model.Artist, error) {
+		return nil, fmt.Errorf("musicbrainz: after 5 attempts: %w", down)
+	})
+	for _, id := range []string{artistA, artistB} {
+		if _, err := e.w.Enqueue(ctx, store.Artist, id, ids.SourceMusicBrainz, 0, "scheduled"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = e.w.Enqueue(ctx, store.Artist, artistA, discogs, 0, "scheduled")
+
+	// One try: the MusicBrainz job fails; both its jobs wait a minute, no attempt used. Discogs isn't affected.
+	e.runAll(t)
+	if got := e.mb.calls.Load(); got != 1 {
+		t.Fatalf("musicbrainz called %d times during the outage, want 1", got)
+	}
+	if d := e.jobs(t, store.JobDone); len(d) != 1 || d[0].Provider != discogs {
+		t.Fatalf("discogs job should be done: %+v", d)
+	}
+	q := e.jobs(t, store.JobQueued)
+	if len(q) != 2 {
+		t.Fatalf("queued = %+v", q)
+	}
+	until := e.clk.Now().Add(time.Minute).Unix()
+	for _, j := range q {
+		if j.Attempts != 0 || j.RunAfter != until {
+			t.Fatalf("job should wait a minute without an attempt: attempts=%d run_after=%d want %d", j.Attempts, j.RunAfter, until)
+		}
+	}
+	if q[0].LastError != "musicbrainz.org unreachable: DNS lookup failed" && q[1].LastError != "musicbrainz.org unreachable: DNS lookup failed" {
+		t.Fatalf("short error expected: %q / %q", q[0].LastError, q[1].LastError)
+	}
+	o := e.w.Status().Outages
+	if len(o) != 1 || o[0].Provider != ids.SourceMusicBrainz || o[0].Tries != 1 {
+		t.Fatalf("outages = %+v", o)
+	}
+	// A job queued during the pause (e.g. by Lidarr) waits too.
+	_, _ = e.st.DeleteJobs(ctx, store.JobDone)
+	_, _ = e.w.Enqueue(ctx, store.Artist, artistA, ids.SourceMusicBrainz, PriorityManual, "manual")
+	e.runAll(t)
+	if got := e.mb.calls.Load(); got != 1 {
+		t.Fatalf("a new job tried an unreachable provider before the pause ended")
+	}
+
+	// The pause grows while the outage lasts, and many tries never fail a job.
+	for try := 2; try <= 8; try++ {
+		e.clk.Add(OutagePause(try - 1))
+		e.runAll(t)
+		if got := e.mb.calls.Load(); got != int32(try) {
+			t.Fatalf("try %d: provider called %d times", try, got)
+		}
+	}
+	if f := e.jobs(t, store.JobFailed); len(f) != 0 {
+		t.Fatalf("jobs failed during an outage: %+v", f)
+	}
+	if o := e.w.Outages(); o[0].Until.Sub(e.clk.Now()) != 15*time.Minute {
+		t.Fatalf("pause should top out at 15 minutes: %v", o[0].Until.Sub(e.clk.Now()))
+	}
+
+	// Back: the next try succeeds, the outage ends and the waiting jobs run.
+	e.mb.set(nil)
+	e.clk.Add(15 * time.Minute)
+	e.runAll(t)
+	if o := e.w.Outages(); len(o) != 0 {
+		t.Fatalf("outage not cleared: %+v", o)
+	}
+	if q := e.jobs(t, store.JobQueued); len(q) != 0 {
+		t.Fatalf("jobs still waiting: %+v", q)
+	}
+}
+
+func TestOutagePause(t *testing.T) {
+	for i, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute} {
+		if got := OutagePause(i + 1); got != want {
+			t.Errorf("OutagePause(%d) = %v, want %v", i+1, got, want)
+		}
+	}
+}
